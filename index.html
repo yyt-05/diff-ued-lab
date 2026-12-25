@@ -1,0 +1,2313 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Fenno Diff UED Lab · 竞品归因、架构淘汰推导与最终决策</title>
+  <style>
+    :root {
+      --lab-bg: #0f141d;
+      --lab-surface: #1a2230;
+      --lab-border: #2a3447;
+      --lab-text: #eef2f9;
+      --lab-muted: #93a1b8;
+      --lab-accent: #3b82f6;
+
+      --bg-app: #f4f6f9;
+      --bg-sidebar: #f7f8fa;
+      --bg-canvas: #ffffff;
+      --bg-subtle: #f1f3f6;
+      --bg-hover: #eaedf2;
+      --border: #e3e7ef;
+      --border-strong: #cdd4e0;
+
+      --ink: #171c26;
+      --ink-2: #4b5565;
+      --ink-3: #758096;
+      --accent: #2563eb;
+      --accent-soft: #eef4ff;
+
+      --add-bg: #eaf9ee;
+      --add-gutter: #d8f2df;
+      --add-num: #1a7f37;
+      --del-bg: #fef0f0;
+      --del-gutter: #fad8d8;
+      --del-num: #c93338;
+      --hunk-bg: #eef4fc;
+      --hunk-ink: #2c528c;
+
+      --font-sans: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, "SFMono-Regular", monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      font-family: var(--font-sans);
+      color: var(--ink);
+      background: var(--bg-app);
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, select, textarea, input { font: inherit; }
+    button { cursor: pointer; }
+    button:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    #shell { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+
+    /* 唯一一条顶部深色评审壳 */
+    .topbar {
+      height: 46px;
+      flex: 0 0 46px;
+      background: var(--lab-bg);
+      color: var(--lab-text);
+      border-bottom: 1px solid var(--lab-border);
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      user-select: none;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 13px;
+      padding-right: 12px;
+      border-right: 1px solid var(--lab-border);
+      white-space: nowrap;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      background: linear-gradient(135deg, #60a5fa, #2563eb);
+    }
+    .main-nav {
+      display: flex;
+      gap: 3px;
+      background: var(--lab-surface);
+      border: 1px solid var(--lab-border);
+      border-radius: 8px;
+      padding: 3px;
+    }
+    .main-nav button {
+      border: none;
+      background: transparent;
+      color: var(--lab-muted);
+      padding: 4px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .main-nav button:hover { color: var(--lab-text); }
+    .main-nav button.active { background: var(--lab-accent); color: #fff; }
+    .top-right {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .top-select {
+      height: 28px;
+      background: var(--lab-surface);
+      color: var(--lab-text);
+      border: 1px solid var(--lab-border);
+      border-radius: 6px;
+      padding: 0 8px;
+      font-size: 12px;
+    }
+
+    /* 主舞台 */
+    .stage { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+    .view { display: none; flex: 1; min-height: 0; overflow: hidden; }
+    .view.active { display: flex; flex-direction: column; }
+
+    /* ========== 视图 1：竞品实拍图库 ========== */
+    .gallery-scroll { flex: 1; overflow-y: auto; padding: 20px 24px 44px; }
+    .wrap { max-width: 1280px; margin: 0 auto; }
+    .page-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+    .page-head h1 { margin: 0 0 3px; font-size: 20px; }
+    .page-head p { margin: 0; color: var(--ink-2); font-size: 13px; }
+
+    .shot-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(540px, 1fr));
+      gap: 16px;
+    }
+    .shot-card {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    }
+    .shot-head {
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .shot-head strong { font-size: 14px; }
+    .tag {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: #eef2f7;
+      color: #475569;
+      white-space: nowrap;
+    }
+    .tag.blue { background: var(--accent-soft); color: var(--accent); }
+    .tag.warn { background: #fff4e0; color: #9a5b00; }
+    .tag.ok { background: #dcfce7; color: #166534; }
+    .tag.bad { background: #fee2e2; color: #b91c1c; }
+    .why-line {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      line-height: 1.55;
+    }
+    .why-pill {
+      flex: 0 0 auto;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: #f1f5f9;
+      color: #334155;
+    }
+    .why-pill.scene { background: #eff6ff; color: #1d4ed8; }
+    .why-pill.fit { background: #fef3c7; color: #92400e; }
+    .shot-img-wrap {
+      background: #eef1f5;
+      border-bottom: 1px solid var(--border);
+      aspect-ratio: 16 / 10;
+      overflow: hidden;
+      cursor: zoom-in;
+      position: relative;
+    }
+    .shot-img-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: top left;
+      display: block;
+    }
+    .shot-zoom-tip {
+      position: absolute;
+      right: 8px;
+      bottom: 8px;
+      background: rgba(15, 20, 29, 0.76);
+      color: #fff;
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .shot-body {
+      padding: 10px 14px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+    }
+    .shot-body div strong { color: var(--ink); }
+    .shot-foot {
+      margin-top: auto;
+      padding: 8px 14px;
+      background: #fafbfc;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .btn {
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: #fff;
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+    .btn:hover { background: var(--bg-subtle); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn.primary:hover { background: #1d4ed8; }
+    .btn.active { background: var(--accent-soft); border-color: #9bbcfb; color: var(--accent); }
+
+    .note-box {
+      margin-top: 18px;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .note-box h3 {
+      margin: 0;
+      padding: 11px 16px;
+      background: #f8fafc;
+      border-bottom: 1px solid var(--border);
+      font-size: 13.5px;
+    }
+    .clean-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    .clean-table th, .clean-table td {
+      padding: 9px 14px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: top;
+    }
+    .clean-table thead th { background: #f8fafc; font-weight: 600; }
+    .clean-table tbody tr:last-child td { border-bottom: none; }
+
+    /* ========== 视图 2：架构对比与淘汰推导 ========== */
+    .arch-bar {
+      height: 42px;
+      flex: 0 0 42px;
+      background: #fff;
+      border-bottom: 1px solid var(--border);
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+    .arch-tabs { display: flex; gap: 5px; }
+    .arch-tab {
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      color: var(--ink-2);
+      padding: 4px 11px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+    .arch-tab:hover { background: var(--bg-hover); color: var(--ink); }
+    .arch-tab.active {
+      background: var(--accent-soft);
+      border-color: #93c5fd;
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .arch-tab.active.is-reject {
+      background: #fef2f2;
+      border-color: #fca5a5;
+      color: #b91c1c;
+    }
+    .arch-tab.active.is-alt {
+      background: #fffbeb;
+      border-color: #fcd34d;
+      color: #92400e;
+    }
+    .arch-tab.active.is-win {
+      background: #f0fdf4;
+      border-color: #86efac;
+      color: #166534;
+    }
+    .arch-hint {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--ink-2);
+    }
+
+    /* 场景与淘汰推导诊断条 */
+    .verdict-strip {
+      flex: 0 0 auto;
+      background: #f8fafc;
+      border-bottom: 1px solid var(--border-strong);
+      padding: 10px 14px;
+      display: grid;
+      grid-template-columns: 1.05fr 1.25fr 1fr;
+      gap: 10px;
+    }
+    .verdict-strip.collapsed { display: none; }
+    .v-card {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 11px;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--ink-2);
+    }
+    .v-card.decision-reject { border-left: 3.5px solid #dc2626; background: #fffcfc; }
+    .v-card.decision-alt { border-left: 3.5px solid #d97706; background: #fffdf7; }
+    .v-card.decision-win { border-left: 3.5px solid #16a34a; background: #f7fef9; }
+    .v-card-title {
+      font-weight: 700;
+      font-size: 12px;
+      color: var(--ink);
+      margin-bottom: 3px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .pain-banner {
+      margin: 8px 12px 0;
+      padding: 6px 10px;
+      border-radius: 7px;
+      font-size: 11.5px;
+      line-height: 1.45;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      color: #991b1b;
+    }
+    .pain-banner.warn {
+      background: #fffbeb;
+      border-color: #fde68a;
+      color: #92400e;
+    }
+    .pain-banner.good {
+      background: #f0fdf4;
+      border-color: #bbf7d0;
+      color: #166534;
+    }
+
+    /* 工作台容器 */
+    .workspace {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      background: #fff;
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* 左侧导航（仅在模型内需要时显示） */
+    .ws-nav {
+      width: 204px;
+      flex: 0 0 204px;
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      padding: 10px 8px;
+      gap: 2px;
+    }
+    .ws-logo {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      padding: 2px 8px 10px;
+      font-size: 13.5px;
+    }
+    .ws-logo-badge {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      background: var(--accent);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .ws-nav-label { font-size: 11px; color: var(--ink-3); padding: 10px 8px 4px; font-weight: 600; }
+    .ws-item {
+      padding: 6px 9px;
+      border-radius: 6px;
+      color: var(--ink-2);
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .ws-item:hover { background: var(--bg-hover); }
+    .ws-item.active { background: #e6ebf4; color: var(--ink); font-weight: 600; }
+
+    /* 对话列 */
+    .ws-chat {
+      flex: 1 1 0;
+      min-width: 290px;
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid var(--border);
+      background: #fff;
+      position: relative;
+      overflow: hidden;
+    }
+    .ws-chat.wide-manus {
+      border-right: none;
+      align-items: center;
+    }
+    .ws-chat.wide-manus .chat-scroll,
+    .ws-chat.wide-manus .composer-area {
+      width: 100%;
+      max-width: 780px;
+    }
+    .ws-head {
+      height: 44px;
+      flex: 0 0 44px;
+      width: 100%;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: #fff;
+    }
+    .ws-head strong { font-size: 13.5px; }
+    .ws-head .meta { font-size: 12px; color: var(--ink-3); }
+    .ws-head .right { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+    .stat-a { color: var(--add-num); font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; }
+    .stat-d { color: var(--del-num); font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; }
+
+    .chat-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .bubble-u {
+      align-self: flex-end;
+      background: #f0f3f8;
+      padding: 8px 13px;
+      border-radius: 12px 12px 3px 12px;
+      max-width: 78%;
+    }
+    .bubble-a { display: flex; flex-direction: column; gap: 8px; }
+    .agent-line { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; }
+    .pr-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid #d4e3fc;
+      border-radius: 6px;
+      padding: 1px 8px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .file-card {
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      overflow: hidden;
+      background: #fff;
+    }
+    .file-card-h {
+      padding: 8px 12px;
+      background: #f8fafc;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .file-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      border-top: 1px solid var(--border);
+      cursor: pointer;
+      font-family: var(--font-mono);
+      font-size: 12px;
+    }
+    .file-row:first-child { border-top: none; }
+    .file-row:hover { background: var(--bg-subtle); }
+    .file-row.sel { background: var(--accent-soft); color: var(--accent); }
+    .st-M { color: #b45309; font-weight: 700; }
+    .st-A { color: #15803d; font-weight: 700; }
+
+    .composer-area { padding: 8px 18px 14px; background: #fff; }
+    .composer-box {
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 8px 12px 6px;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .composer-box textarea {
+      width: 100%;
+      border: none;
+      outline: none;
+      resize: none;
+      min-height: 30px;
+      font-size: 13px;
+    }
+    .composer-foot { display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--ink-3); }
+
+    /* Manus 底角实时沙箱缩略 Dock */
+    .manus-dock {
+      position: absolute;
+      right: 22px;
+      bottom: 84px;
+      width: 248px;
+      background: #171c26;
+      color: #f1f5f9;
+      border-radius: 12px;
+      padding: 9px 11px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      box-shadow: 0 10px 28px rgba(15, 20, 29, 0.28);
+      cursor: pointer;
+      border: 1px solid #334155;
+      z-index: 15;
+    }
+    .manus-dock:hover { border-color: #60a5fa; }
+    .manus-thumb {
+      width: 58px;
+      height: 42px;
+      border-radius: 6px;
+      background: #0b1019;
+      border: 1px solid #334155;
+      padding: 5px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      flex-shrink: 0;
+    }
+    .manus-thumb span { height: 4px; border-radius: 2px; background: #334155; }
+    .manus-thumb span.g { background: #22c55e; width: 85%; }
+    .manus-thumb span.r { background: #ef4444; width: 65%; }
+
+    /* 右侧独立工作区 */
+    .ws-right {
+      flex: 0 0 54%;
+      min-width: 340px;
+      display: flex;
+      flex-direction: column;
+      background: #fff;
+      overflow: hidden;
+    }
+    .ws-right.wide { flex: 0 0 60%; }
+    .ws-right.hidden { display: none; }
+    .r-tabs {
+      height: 44px;
+      flex: 0 0 44px;
+      padding: 0 10px;
+      border-bottom: 1px solid var(--border);
+      background: #fbfcfd;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .r-tab {
+      height: 30px;
+      padding: 0 11px;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--ink-2);
+      font-size: 12.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .r-tab:hover { background: var(--bg-hover); }
+    .r-tab.active {
+      background: #fff;
+      color: var(--ink);
+      border-color: var(--border);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+    }
+    .r-cnt {
+      font-size: 10.5px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .r-body { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+    .r-tree {
+      width: 210px;
+      flex: 0 0 210px;
+      border-right: 1px solid var(--border);
+      background: #fafbfc;
+      overflow-y: auto;
+      padding: 8px 6px 12px;
+    }
+    .r-tree-head {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ink-3);
+      padding: 2px 6px 6px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .tree-filter {
+      width: 100%;
+      height: 25px;
+      padding: 0 8px;
+      margin: 0 0 6px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: #fff;
+      font-size: 11.5px;
+      color: var(--ink);
+      outline: none;
+    }
+    .tree-filter:focus { border-color: var(--accent); }
+    .tree-dir {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 6px;
+      border-radius: 5px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-2);
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    .tree-dir:hover { background: var(--bg-hover); color: var(--ink); }
+    .tree-caret {
+      width: 12px;
+      flex: 0 0 12px;
+      text-align: center;
+      font-size: 10px;
+      color: var(--ink-3);
+    }
+    .tree-ico {
+      flex: 0 0 14px;
+      width: 14px;
+      height: 14px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: #64748b;
+    }
+    .tree-children {
+      margin-left: 11px;
+      padding-left: 6px;
+      border-left: 1px solid #e2e8f0;
+    }
+    .tree-item {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 6px;
+      border-radius: 5px;
+      font-size: 12px;
+      color: var(--ink-2);
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    .tree-item:hover { background: var(--bg-hover); color: var(--ink); }
+    .tree-item.sel { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+    .tree-item .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .tree-item .nums { margin-left: auto; font-family: var(--font-mono); font-size: 10.5px; }
+
+    .r-main { flex: 1; min-width: 0; overflow-y: auto; background: #fff; }
+    .diff-card {
+      margin: 10px 12px;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      overflow: hidden;
+      background: #fff;
+    }
+    .diff-card-h {
+      padding: 7px 11px;
+      background: #f6f8fa;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .diff-card-h.closed { border-bottom: none; }
+    .diff-card-path { font-family: var(--font-mono); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hunk-bar {
+      background: var(--hunk-bg);
+      color: var(--hunk-ink);
+      padding: 3px 10px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      border-top: 1px solid #dce7f7;
+      border-bottom: 1px solid #dce7f7;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .dtbl { width: 100%; border-collapse: collapse; table-layout: fixed; font-family: var(--font-mono); font-size: 12px; line-height: 1.55; }
+    .dtbl td { padding: 0 7px; vertical-align: top; }
+    .dtbl .ln { width: 38px; text-align: right; color: #8b95a5; font-size: 11px; user-select: none; border-right: 1px solid #eef1f5; cursor: pointer; }
+    .dtbl .ln:hover { background: #dbeafe; color: #1d4ed8; }
+    .dtbl .sig { width: 18px; text-align: center; user-select: none; font-weight: 600; }
+    .dtbl .code { white-space: pre-wrap; word-break: break-word; }
+    tr.add td { background: var(--add-bg); }
+    tr.add td.ln, tr.add td.sig { background: var(--add-gutter); color: var(--add-num); }
+    tr.del td { background: var(--del-bg); }
+    tr.del td.ln, tr.del td.sig { background: var(--del-gutter); color: var(--del-num); }
+
+    /* Shell / Browser / VS Code 模拟视图 */
+    .term-view {
+      flex: 1;
+      background: #0d1117;
+      color: #d1d9e6;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.7;
+      padding: 14px 16px;
+      overflow-y: auto;
+    }
+    .browser-view {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: #f6f8fa;
+      overflow: hidden;
+    }
+    .br-url {
+      padding: 7px 12px;
+      background: #fff;
+      border-bottom: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-2);
+    }
+    .br-body { padding: 18px 22px; overflow-y: auto; }
+    .vscode-shell {
+      flex: 1;
+      display: flex;
+      background: #1e1e1e;
+      color: #d4d4d4;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      overflow: hidden;
+    }
+    .vsc-act {
+      width: 40px;
+      background: #252526;
+      border-right: 1px solid #333;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 8px 0;
+      gap: 10px;
+      font-size: 14px;
+    }
+    .vsc-act span { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 5px; cursor: pointer; opacity: 0.65; }
+    .vsc-act span.on { opacity: 1; background: #37373d; color: #fff; }
+    .vsc-side { width: 205px; flex: 0 0 205px; background: #252526; border-right: 1px solid #333; padding: 8px 6px; overflow-y: auto; }
+    /* VS Code 深色目录树适配 */
+    .vsc-side .tree-dir { color: #cccccc; padding: 3px 5px; font-family: var(--font-sans); font-size: 12px; }
+    .vsc-side .tree-dir:hover { background: #2a2d2e; color: #fff; }
+    .vsc-side .tree-caret { color: #9ca3af; }
+    .vsc-side .tree-children { border-left-color: #3f3f46; }
+    .vsc-side .tree-item { color: #d4d4d4; padding: 3px 5px; font-family: var(--font-sans); font-size: 12px; }
+    .vsc-side .tree-item:hover { background: #2a2d2e; color: #fff; }
+    .vsc-side .tree-item.sel { background: #37373d; color: #fff; }
+    .vsc-side .tree-dir.sys-warn, .vsc-side .tree-item.sys-warn { color: #fca5a5; }
+    .vsc-code { flex: 1; padding: 10px 14px; overflow-y: auto; background: #1e1e1e; line-height: 1.65; }
+
+    /* 全屏图片灯箱 */
+    #lightbox {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(10, 14, 22, 0.88);
+      z-index: 100;
+      padding: 28px;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+    }
+    #lightbox.open { display: flex; }
+    #lightbox img { max-width: 96%; max-height: 86vh; border-radius: 8px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); background: #fff; }
+    #lightbox .lb-cap { color: #e2e8f0; font-size: 13px; display: flex; gap: 14px; align-items: center; }
+
+    #toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #0f141d;
+      color: #fff;
+      padding: 7px 15px;
+      border-radius: 999px;
+      font-size: 12px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.16s;
+      z-index: 120;
+    }
+    #toast.show { opacity: 1; }
+
+    /* ========== 视图 4：最终决策（可交互 + 竖线箭头批注） ========== */
+    .final-bar {
+      height: 40px;
+      flex: 0 0 40px;
+      background: #fff;
+      border-bottom: 1px solid var(--border);
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      white-space: nowrap;
+      overflow-x: auto;
+    }
+    .final-canvas {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 205px minmax(0, 1fr) 235px;
+      gap: 0;
+      background: #f1f4f9;
+      position: relative;
+      overflow: hidden;
+      padding: 14px 12px;
+      align-items: stretch;
+    }
+    .final-canvas.no-anno {
+      grid-template-columns: 1fr;
+      padding: 0;
+    }
+    .final-canvas.no-anno .anno-col,
+    .final-canvas.no-anno #final-svg {
+      display: none;
+    }
+    .anno-col {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 18px 8px;
+      gap: 12px;
+      position: relative;
+      z-index: 6;
+    }
+    .anno-note {
+      background: #fff;
+      border: 1px solid #cbd5e1;
+      border-left: 3px solid var(--accent);
+      border-radius: 8px;
+      padding: 9px 10px;
+      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.06);
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: var(--ink-2);
+      cursor: pointer;
+      transition: border-color 0.14s, box-shadow 0.14s, transform 0.14s;
+    }
+    .anno-col.left .anno-note {
+      border-left: 1px solid #cbd5e1;
+      border-right: 3px solid var(--accent);
+    }
+    .anno-note:hover, .anno-note.active {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18);
+      transform: translateY(-1px);
+    }
+    .anno-note strong {
+      display: block;
+      color: var(--ink);
+      font-size: 12px;
+      margin-bottom: 2px;
+    }
+    .anno-note .anno-idx {
+      display: inline-grid;
+      place-items: center;
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 10px;
+      font-weight: 700;
+      margin-right: 5px;
+      vertical-align: -2px;
+    }
+    .final-frame {
+      min-width: 0;
+      min-height: 0;
+      display: flex;
+      background: #fff;
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+      position: relative;
+      z-index: 4;
+      margin: 0 16px;
+    }
+    .final-canvas.no-anno .final-frame {
+      margin: 0;
+      border: none;
+      border-radius: 0;
+      box-shadow: none;
+    }
+    .final-frame .ws-nav { display: none; }
+    .final-frame .ws-chat { min-width: 240px; }
+    .final-frame .ws-right { min-width: 300px; flex: 0 0 57%; }
+    .final-frame .r-tree { width: 184px; flex: 0 0 184px; }
+    .final-frame .ws-head strong { font-size: 12.5px; }
+    #final-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 8;
+    }
+    .target-pulse {
+      outline: 2px solid var(--accent) !important;
+      outline-offset: -2px;
+      box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.16) !important;
+    }
+
+    @media (max-width: 1120px) {
+      .shot-grid { grid-template-columns: 1fr; }
+      .verdict-strip { grid-template-columns: 1fr; }
+      .ws-nav { display: none; }
+      .final-canvas { grid-template-columns: 1fr; overflow-y: auto; gap: 10px; }
+      .final-frame { margin: 0; min-height: 520px; }
+      #final-svg { display: none; }
+    }
+  </style>
+</head>
+<body>
+<div id="shell">
+  <header class="topbar">
+    <div class="brand"><span class="brand-dot"></span><span>Fenno Diff UED Lab</span></div>
+    <nav class="main-nav">
+      <button class="active" data-v="gallery">① 竞品实拍与场景归因</button>
+      <button data-v="models">② 架构对比与淘汰推导</button>
+      <button data-v="decide">③ 一张表拍板</button>
+      <button data-v="final">④ 最终决策定稿（带标注）</button>
+    </nav>
+    <div class="top-right">
+      <select class="top-select" id="scenario-sel" aria-label="演示改动">
+        <option value="small">yyt-05/AL · PR #19 (2 文件)</option>
+        <option value="large">yyt-05/AL · PR #24 (6 文件)</option>
+      </select>
+    </div>
+  </header>
+
+  <main class="stage">
+    <!-- ========== 视图 1：竞品实拍与场景归因 ========== -->
+    <section class="view active" id="view-gallery">
+      <div class="gallery-scroll">
+        <div class="wrap">
+          <div class="page-head">
+            <div>
+              <h1>竞品实拍与场景归因（人家为什么这么摆？我们能抄什么？）</h1>
+              <p>全部为 <strong>2026-12-25</strong> 实拍或官方公开原图。<strong>不同产品把 Diff 摆在不同位置，不是审美差异，而是底层卖的东西（空容器 vs Git PR）不同。</strong></p>
+            </div>
+            <button class="btn primary" onclick="goView('models')">下一步：去对比 4 种架构为什么选 / 不选 →</button>
+          </div>
+
+          <div class="shot-grid" id="shot-grid"></div>
+
+          <div class="note-box">
+            <h3>其他云 Agent / Coding 产品的场景与界面归因（据官方文档于 2026-12-25 核对）</h3>
+            <table class="clean-table">
+              <thead><tr><th>产品</th><th>人家基于什么场景</th><th>所以代码 / Diff 怎么摆</th><th>为什么适合 / 不适合 Fenno</th></tr></thead>
+              <tbody>
+                <tr><td><strong>Devin 工作区</strong></td><td>既有独立云沙箱跑服务/单测，最终又要向 GitHub 交 PR</td><td>右侧平级拆开：<code>Progress | Diff | Editor | Shell | Browser</code></td><td><strong style="color:#166534">最贴合 Fenno</strong>：审改动和看沙箱文件彻底分 Tab，互不污染（对应路线 A）</td></tr>
+                <tr><td><strong>OpenHands（开源 Devin）</strong></td><td>开源云端软件工程 Agent，沙箱执行 + Git 提交并重</td><td>右上平级图标 Tab：<code>Changes | VS Code | Terminal | Jupyter | Browser</code></td><td><strong style="color:#166534">可直接对照抄作业</strong>：<code>Changes</code> Tab 里绝不混入全仓文件树</td></tr>
+                <tr><td><strong>GitHub Copilot Mission Control</strong></td><td>GitHub 原生异步派单（Issue → PR），不提供网页端调容器</td><td>仅保留 <code>Overview | Session Logs | Files changed</code></td><td>砍掉了全仓树与终端；若要改代码直接跳 Codespaces（对应极简备选路线 B）</td></tr>
+                <tr><td><strong>Google Jules</strong></td><td>纯异步 GitHub 仓库修 Bug / 写测试，审完直接点 Publish</td><td>左任务流 + 右纯 <code>Diff</code>（仅列改过的文件 Tab），零目录树</td><td>对纯 PR 审阅最轻，但无法在网页端顺手查未改上下文文件</td></tr>
+                <tr><td><strong>火山云沙箱 / Manus</strong></td><td><strong>卖通用空容器（抓网页 + 跑 Python）</strong>，无 Git 仓库基线，给工程师免 SSH 进容器排障</td><td>平时收起或对话占主屏；展开后 <code>Browser | Code</code> 直接嵌现成 <code>code-server</code></td><td><strong style="color:#b91c1c">Fenno 不宜照搬</strong>：只审几行 PR 却拉起整套 VS Code 太重，且默认易露 <code>.fnm_shell</code> 系统文件</td></tr>
+                <tr><td><strong>Cursor Cloud / Codex / Claude Web</strong></td><td>围绕 Git 仓库异步执行多任务，人类在网页端做最后一道 PR 把关</td><td>左对话 + 右独立 <code>Changes / Files edited</code> 侧栏 + 行级评论回传</td><td>全部验证了<strong>“对话内不铺大段重复代码 + 右侧默认只列改动文件 + 批注回传”</strong>的共识</td></tr>
+                <tr><td><strong>v0 / Bolt.new / Lovable</strong></td><td>从 0 生成前端 Demo 应用，非维护存量大型后端/全栈仓库</td><td>默认主屏给<strong>实时网页预览</strong>，<code>Code / Diff</code> 退居次级切换</td><td>目标用户是看画面的创作者，与 Fenno 审阅后端/全栈 Git PR 的主场景不同</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 视图 2：架构对比与淘汰推导 ========== -->
+    <section class="view" id="view-models">
+      <div class="arch-bar">
+        <span style="font-weight:600;font-size:12px;color:var(--ink-2)">逐个点开试（看为什么淘汰前 3 种）：</span>
+        <div class="arch-tabs" id="arch-tabs"></div>
+        <div class="arch-hint">
+          <button class="btn" id="toggle-verdict-btn" onclick="toggleVerdictStrip()">收起推导卡</button>
+          <button class="btn primary" onclick="goView('final')">直接看最终定稿 →</button>
+        </div>
+      </div>
+      <div class="verdict-strip" id="verdict-strip"></div>
+      <div class="workspace" id="workspace"></div>
+    </section>
+
+    <!-- ========== 视图 3：一张表拍板 ========== -->
+    <section class="view" id="view-decide">
+      <div class="gallery-scroll">
+        <div class="wrap">
+          <div class="page-head">
+            <div>
+              <h1>一张表讲清：人家为什么那么做，我们为什么选路线 A？</h1>
+              <p>把 4 种摆法的<strong>底层业务场景、各自强项与在 Fenno 里不选它的具体原因</strong>放在同一屏拍板。</p>
+            </div>
+            <div style="display:flex;gap:8px">
+              <button class="btn" onclick="goView('models')">← 回可交互淘汰对比</button>
+              <button class="btn primary" onclick="goView('final')">看最终定稿（带标注） →</button>
+            </div>
+          </div>
+          <div class="note-box" style="margin-top:0">
+            <table class="clean-table">
+              <thead>
+                <tr>
+                  <th style="width:132px">对比维度</th>
+                  <th>现状初版（5174）<br><span class="tag bad" style="margin-top:4px;display:inline-block">❌ 淘汰 · 重复套娃</span></th>
+                  <th>路线 C · 火山 / Manus 式<br><span class="tag bad" style="margin-top:4px;display:inline-block">❌ 本期不选 · 嵌 VS Code</span></th>
+                  <th>路线 B · Copilot / Jules 式<br><span class="tag warn" style="margin-top:4px;display:inline-block">⚖️ 极简备选 · 砍掉文件树</span></th>
+                  <th style="background:#f0fdf4">路线 A · Devin / OpenHands 式<br><span class="tag ok" style="margin-top:4px;display:inline-block">✅ 最终推荐 · 平级 Tab 分离</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>人家基于什么场景？<br><small style="font-weight:400;color:#64748b">(为什么人家这么做)</small></strong></td>
+                  <td>本地试水过渡态：想在原文件树和原对话气泡上同时把 Diff 加上去</td>
+                  <td><strong>卖 IaaS 通用空容器</strong>：无 Git 仓库基线（跑 Python/抓网页），给造 Agent 的工程师<strong>免 SSH 进容器排障</strong>，塞开源 <code>code-server</code> 零前端成本</td>
+                  <td><strong>纯 GitHub 异步工单 → PR</strong>：用户完全不关心沙箱内部环境，在网页只管看一眼改动就点 <code>Publish / Merge</code></td>
+                  <td style="background:#fafffb"><strong>沙箱执行 + Git PR 交付兼顾</strong>：主力任务是审阅并合入代码 PR，同时保留在网页顺手翻未改代码、看单测终端的能力</td>
+                </tr>
+                <tr>
+                  <td><strong>对话区放什么</strong></td>
+                  <td>铺开完整 Diff 代码块（多轮易刷屏）</td>
+                  <td>纯文字结论 + 打开沙箱入口</td>
+                  <td>精简摘要 + 改动文件清单卡</td>
+                  <td style="background:#fafffb"><strong>只留轻量改动文件清单卡</strong>（点文件直跳右侧对应 Diff）</td>
+                </tr>
+                <tr>
+                  <td><strong>右面板长什么样</strong></td>
+                  <td><code>Code</code> 里混装 <code>Explorer 111 | Changes 2</code></td>
+                  <td><code>Browser | Code (完整 VS Code)</code></td>
+                  <td>仅 <code>Overview | Logs | Files changed</code>（无全仓树）</td>
+                  <td style="background:#fafffb"><strong>平级拆开</strong>：<code>Diff | Files | Shell | Browser</code></td>
+                </tr>
+                <tr>
+                  <td><strong>它的最大优点</strong></td>
+                  <td>无需改顶层 Tab 结构</td>
+                  <td>不用自研编辑器，容器内现场改脚本能力上限最高</td>
+                  <td><strong>最轻、改造成本最低</strong>，100% 面积给审 PR</td>
+                  <td style="background:#fafffb"><strong>各干各的互不污染</strong>：审 PR 时零无关文件干扰，想查上下文切 <code>Files</code> 即可</td>
+                </tr>
+                <tr>
+                  <td><strong>我们为什么不选 / 选它？</strong></td>
+                  <td style="color:#b91c1c"><strong>❌ 不选</strong>：左右两份完整 Diff 重复占位；111 个未改文件与 2 个改动文件挤在一个框里打架</td>
+                  <td style="color:#b91c1c"><strong>❌ 不选</strong>：只审几行 PR 却加载整套 VS Code 属于杀鸡用牛刀；默认易露 <code>.fnm_shell</code> 等系统隐藏文件；iframe 内无法点行号把批注塞回 Fenno 对话框</td>
+                  <td style="color:#92400e"><strong>⚖️ 备选</strong>：砍得太光——用户在网页想顺手核对未修改的被调用函数或终端报错时无处可看，只能被迫切回本地 IDE</td>
+                  <td style="background:#f0fdf4;color:#166534"><strong>✅ 选它</strong>：刚好匹配 Fenno 定位——默认打开 <code>Diff</code> 像 GitHub PR 一样纯粹（支持点行号批注回传），按需点 <code>Files / Shell</code> 又能看沙箱</td>
+                </tr>
+                <tr>
+                  <td><strong>工程改造成本</strong></td>
+                  <td>—（当前本地初版）</td>
+                  <td>高（需维护容器 code-server 代理与权限收敛）</td>
+                  <td>低（直接做减法）</td>
+                  <td style="background:#fafffb"><strong>中（在现有组件上拆平级 Tab + 去对话重复代码块）</strong></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="note-box" style="margin-top:16px;padding:14px 18px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
+            <div>
+              <h3 style="padding:0 0 6px;background:none;border:none">待带教拍板的 2 个收敛问题</h3>
+              <ol style="margin:0;padding-left:20px;color:var(--ink-2);line-height:1.85">
+                <li><strong>网页会话页需不需要保留看未改文件（<code>Files</code>）和终端（<code>Shell</code>）的能力？</strong> → 需要就定稿<strong>路线 A（推荐）</strong>；若确认 100% 只需纯审 PR，可进一步做减法收成<strong>路线 B</strong>。</li>
+                <li><strong>确认砍掉对话气泡内重复铺开的完整 Diff 代码块</strong>，统一改为轻量改动文件清单（点击联动右侧 <code>Diff</code>）。</li>
+              </ol>
+            </div>
+            <button class="btn primary" style="height:34px;padding:0 16px" onclick="goView('final')">查看路线 A 最终定稿与交互标注 →</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== 视图 4：最终决策定稿（唯一方案 + Before/After 竖线箭头批注） ========== -->
+    <section class="view" id="view-final">
+      <div class="final-bar">
+        <span class="tag ok" style="font-size:12px;padding:3px 9px">★ 唯一最终定稿</span>
+        <strong style="font-size:13px">路线 A：平级 Tab 分离（参考 Devin / OpenHands）</strong>
+        <span style="font-size:12px;color:var(--ink-2)">— 去掉对话重复 Diff · <code>Diff</code> 与 <code>111</code> 个全仓文件彻底分家 · 点行号批注直通输入框</span>
+        <div style="margin-left:auto;display:flex;align-items:center;gap:8px">
+          <button class="btn" onclick="goView('models')">为什么淘汰另外 3 种？看 ②</button>
+          <button class="btn active" id="final-anno-btn" onclick="toggleFinalAnno()">隐藏标注线</button>
+        </div>
+      </div>
+      <div class="final-canvas" id="final-canvas">
+        <div class="anno-col left" id="anno-left"></div>
+        <div class="final-frame" id="final-frame"></div>
+        <div class="anno-col right" id="anno-right"></div>
+        <svg id="final-svg" aria-hidden="true"></svg>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- 全屏灯箱 -->
+<div id="lightbox" onclick="if(event.target===this)closeLightbox()">
+  <img id="lb-img" alt="竞品实拍大图" />
+  <div class="lb-cap">
+    <span id="lb-text"></span>
+    <button class="btn" onclick="closeLightbox()">关闭 (Esc)</button>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+/* ===================== 一、真实竞品截图数据 ===================== */
+const SHOTS = [
+  {
+    title: '火山云沙箱（用户实拍 · 路线 C 代表）',
+    badge: '❌ Fenno 不选 · 嵌完整 VS Code',
+    badgeCls: 'bad',
+    img: 'assets/volc-sandbox.jpg',
+    scene: '卖底层 IaaS 通用空容器（跑 Python 数据分析 + 浏览器抓取），没有 Git 仓库基线，主要是给造 Agent 的平台工程师免 SSH 进容器排障，塞开源 code-server 零前端成本。',
+    how: '左纯对话 + 右 Browser | Code（直接 iframe 嵌完整 VS Code），默认打开宿主机目录露出了 .fnm_shell/include/node/v8-initialization.h。',
+    take: '对买空容器排障是省事卖点；搬到 Fenno 审几行 PR 属于杀鸡用牛刀，既重又暴露系统隐藏文件，还无法点行号把批注塞回对话框。',
+    url: '',
+    model: 'manus'
+  },
+  {
+    title: 'Fenno 本地 5174 初版（待改进对照）',
+    badge: '❌ 淘汰 · 两份 Diff 套娃',
+    badgeCls: 'bad',
+    img: 'assets/fenno-current.png',
+    scene: '本地试水过渡版：既想保留右边原有的全仓文件浏览器，又想让用户在对话里直接看到本次代码改动。',
+    how: '左项目栏 + 中对话（气泡内铺开一份完整 Diff）+ 右侧 Code 框里又混装 Explorer 111 与 Changes 2 再铺一份 Diff。',
+    take: '两边重复占空间，且“逛 111 个未改文件”和“审 2 个改动文件”挤在同一个框里来回切，所以第一眼感觉拧巴。',
+    url: '',
+    model: 'current'
+  },
+  {
+    title: 'OpenHands · Changes Tab（官方原图 · 路线 A 标杆）',
+    badge: '✅ 路线 A 标杆 · 平级拆 Tab',
+    badgeCls: 'ok',
+    img: 'assets/openhands-changes.png',
+    scene: '开源软件工程云 Agent：既有实时运行沙箱，核心交付物又是 Git 代码改动与 PR。',
+    how: '右上角拆成平级图标 Tab（Changes / VS Code / Terminal / Browser）。Changes 里绝不混入全仓文件树，只列手风琴改动清单。',
+    take: '直接印证推荐方案：对话区干净不铺大段代码，右侧把审改动独立成第一主角 Tab，各干各的互不污染。',
+    url: 'https://github.com/OpenHands/OpenHands',
+    model: 'devin'
+  },
+  {
+    title: 'OpenHands · Terminal Tab（官方原图 · 路线 A 配套）',
+    badge: '✅ 终端与 Diff 平级分离',
+    badgeCls: 'ok',
+    img: 'assets/openhands-terminal.png',
+    scene: '用户在审完代码改动后，偶尔需要顺手核对沙箱里的单测输出或环境命令结果。',
+    how: '同一排右上角平级 Tab，点 >_ 切进独立的只读/交互终端看单测日志，完全不挤占 Changes 面板面积。',
+    take: '证明“保留沙箱查看能力”不需要把所有东西塞进一个迷你 IDE 框，平级 Tab 按需切换最清爽。',
+    url: 'https://github.com/OpenHands/OpenHands',
+    model: 'devin'
+  },
+  {
+    title: 'Devin Review（真实公开 PR #1444）',
+    badge: '✅ 纯净改动树 + 瀑布流',
+    badgeCls: 'ok',
+    img: 'assets/devin-review.png',
+    scene: '面向研发团队审阅 AI 或同事提交的真实 GitHub PR，核心诉求是快速看懂变更并给行级反馈。',
+    how: '左窄栏只列本次改过的 6 个文件（带 +N -N），中间正文直接接代码瀑布流，右侧配 Checks / 对话。',
+    take: '在 Diff 视图内锁死“只展示改动文件”，彻底剔除上百个未改仓库文件的视觉干扰。',
+    url: 'https://devinreview.com/pierrecomputer/pierre/pull/1444',
+    model: 'devin'
+  },
+  {
+    title: 'Google Jules（官方原图 · 路线 B 标杆）',
+    badge: '⚖️ 极简备选 · 砍掉全仓树',
+    badgeCls: 'warn',
+    img: 'assets/jules-diff.webp',
+    scene: '纯异步 GitHub 任务 → PR 交付：用户从不在线调试沙箱环境，审完改动点 Publish branch 就结束。',
+    how: '左侧任务流 + Ready for review (+11 -0) + Publish branch；右侧零目录树，顶部只有改过的 2 个文件 Tab 和纯 Diff。',
+    take: '如果未来确认用户 100% 不需要在网页翻看未改上下文文件或看终端，可以退化成这种最轻形态；现阶段砍得太光。',
+    url: 'https://jules.google/docs/changelog/',
+    model: 'copilot'
+  },
+  {
+    title: 'GitHub Copilot Mission Control（官方博文原图）',
+    badge: '⚖️ 极简备选 · 异步工单流',
+    badgeCls: 'warn',
+    img: 'assets/copilot-mission-control.png',
+    scene: 'GitHub 原生多 Agent 异步任务指挥台：网页只管看进度和审 PR，真要改代码引导跳去 Codespaces。',
+    how: '左侧多任务切换 + 中间执行日志；顶栏明确固定为 Overview | Session Logs | Files changed，无全仓文件树。',
+    take: '背靠 GitHub 自家生态才能放心砍掉全仓文件浏览；独立 Agent 工作台若全砍掉容易断链。',
+    url: 'https://blog.github.com/changelog/2025-10-28-a-mission-control-to-assign-steer-and-track-copilot-coding-agent-tasks/',
+    model: 'copilot'
+  },
+  {
+    title: 'GitHub PR 新版（真实公开 PR #1444）',
+    badge: 'Diff 细节参考 · Viewed 折叠',
+    badgeCls: 'blue',
+    img: 'assets/github-pr.png',
+    scene: '全球开发者最熟悉的 PR 代码审阅基准界面，核心解决多文件审阅时的定位与进度记忆。',
+    how: '左侧改动文件树 + 右侧竖向瀑布流滚动 + 每个文件右上角 Viewed 勾选自动折叠。',
+    take: '我们最终方案里的 Diff Tab 内部交互（瀑布流 + Viewed 折叠）直接对齐这套零学习成本习惯。',
+    url: 'https://github.com/pierrecomputer/pierre/pull/1444/files',
+    model: 'devin'
+  },
+  {
+    title: 'DiffsHub（真实公开 PR #1444）',
+    badge: 'Diff 细节参考 · 折叠未改行',
+    badgeCls: '',
+    img: 'assets/diffshub.png',
+    scene: '专门优化长代码文件 PR 阅读体验的现代审阅工具。',
+    how: '大段未修改上下文自动折叠成单行灰条（如折叠 103 / 2,134 行），高对比度呈现增删块。',
+    take: '验证了把无关未改代码藏起来，阅读效率会成倍提升。',
+    url: 'https://diffshub.com/pierrecomputer/pierre/pull/1444',
+    model: 'devin'
+  },
+  {
+    title: 'Diffs.com（Pierre 开源 Diff 组件库）',
+    badge: 'Diff 细节参考 · 行级批注',
+    badgeCls: '',
+    img: 'assets/diffs-com.png',
+    scene: '现代 Web 原生代码差异渲染与行内评论交互组件演练场。',
+    how: '轻量 DOM 渲染 + 清晰行号热区 + 点击行号直接挂载行级批注卡片。',
+    take: '自研轻量 Diff 面板的排版比例与“点行号留批注回传 AI”可直接参考它，比 iframe 套 VS Code 灵巧得多。',
+    url: 'https://diffs.com/',
+    model: 'devin'
+  }
+];
+
+/* ===================== 二、固定仓库 yyt-05/AL 演示数据 ===================== */
+const SCENARIOS = {
+  small: {
+    title: '提交一个小改进 PR',
+    prompt: '随便提交一个 pr',
+    pr: '#19 为 AI 日报采集器补充离线单元测试',
+    branch: 'test/ai-daily-feed-coverage',
+    add: 108, del: 1,
+    summary: ['新增 8 个离线测试，覆盖 RSS/Atom 解析、日期处理、缺失字段和失败重试。', '修正文档来源列表，补充测试命令。', '不修改现有采集逻辑。'],
+    files: [
+      {
+        path: 'scripts/AI_DAILY.md', st: 'M', add: 12, del: 1,
+        hunks: [
+          { hdr: '@@ -3,5 +3,5 @@', lines: [
+            { t: 'c', o: 3, n: 3, s: '- 配置：`.github/workflows/fenno.yml`，每天 09:15 运行。' },
+            { t: 'c', o: 4, n: 4, s: '- 输出：`ai-daily/YYYY-MM-DD.md`；`README.md` 为索引。' },
+            { t: 'd', o: 5, n: null, s: '- 来源：Hugging Face 博客、Google Research 博客、arXiv cs.AI 论文 RSS。' },
+            { t: 'a', o: null, n: 5, s: '- 来源：OpenAI 产品与研究动态、Hugging Face 博客、Google Research 博客、arXiv cs.AI 论文 RSS。' },
+            { t: 'c', o: 6, n: 6, s: '- 范围：近 7 天内未收录的文章，每个来源每天最多 3 条。' }
+          ]},
+          { hdr: '@@ -14,1 +14,8 @@', lines: [
+            { t: 'a', o: null, n: 15, s: '## 本地测试' },
+            { t: 'a', o: null, n: 16, s: '在仓库根目录运行（仅使用 Python 标准库）：' },
+            { t: 'a', o: null, n: 17, s: '```sh' },
+            { t: 'a', o: null, n: 18, s: 'python -m unittest discover -s tests -v' },
+            { t: 'a', o: null, n: 19, s: '```' },
+            { t: 'a', o: null, n: 20, s: '网络请求均使用 mock，不会访问外部订阅源。' }
+          ]}
+        ]
+      },
+      {
+        path: 'tests/test_ai_daily.py', st: 'A', add: 96, del: 0,
+        hunks: [
+          { hdr: '@@ -0,0 +1,14 @@ (节选)', lines: [
+            { t: 'a', o: null, n: 1, s: 'import unittest' },
+            { t: 'a', o: null, n: 2, s: 'from unittest.mock import MagicMock, patch' },
+            { t: 'a', o: null, n: 3, s: 'from scripts.ai_daily import fetch_feed, parse_items' },
+            { t: 'a', o: null, n: 4, s: '' },
+            { t: 'a', o: null, n: 5, s: 'class TestAiDailyCollector(unittest.TestCase):' },
+            { t: 'a', o: null, n: 6, s: '    def test_parse_skips_missing_title(self):' },
+            { t: 'a', o: null, n: 7, s: '        items = parse_items(SAMPLE_RSS, limit=3)' },
+            { t: 'a', o: null, n: 8, s: '        self.assertEqual(len(items), 1)' },
+            { t: 'a', o: null, n: 9, s: '    @patch("scripts.ai_daily.time.sleep")' },
+            { t: 'a', o: null, n: 10, s: '    def test_fetch_feed_retries_on_timeout(self, mock_sleep):' },
+            { t: 'a', o: null, n: 11, s: '        data = fetch_feed("https://example.com/rss", retries=3)' },
+            { t: 'a', o: null, n: 12, s: '        mock_sleep.assert_called_once_with(1)' }
+          ]}
+        ]
+      }
+    ]
+  },
+  large: {
+    title: '给采集器加退避重试与超时',
+    prompt: '把 RSS 抓取改成带抖动的指数退避，顺便加上工作流超时、文档和测试',
+    pr: '#24 支持可配置重试与工作流超时保护',
+    branch: 'feat/daily-digest-retry',
+    add: 184, del: 32,
+    summary: ['fetch_feed() 改为 RetryPolicy，支持上限钳制与随机抖动。', 'GitHub Actions 增加 timeout-minutes: 10。', '补充单元测试与参数文档。'],
+    files: [
+      { path: 'scripts/ai_daily.py', st: 'M', add: 28, del: 9, hunks: [{ hdr: '@@ -12,6 +12,9 @@', lines: [
+        { t: 'd', o: 14, n: null, s: 'def fetch_feed(url: str, retries: int = 3) -> bytes:' },
+        { t: 'a', o: null, n: 14, s: 'def fetch_feed(url: str, policy: RetryPolicy | None = None) -> bytes:' },
+        { t: 'a', o: null, n: 15, s: '    policy = policy or RetryPolicy(max_retries=3, max_delay=10.0)' },
+        { t: 'd', o: 23, n: null, s: '            time.sleep(2 ** attempt)' },
+        { t: 'a', o: null, n: 24, s: '            time.sleep(policy.next_delay(attempt))' }
+      ]}]},
+      { path: 'scripts/retry_policy.py', st: 'A', add: 34, del: 0, hunks: [{ hdr: '@@ -0,0 +1,8 @@', lines: [
+        { t: 'a', o: null, n: 1, s: '@dataclass(frozen=True)' },
+        { t: 'a', o: null, n: 2, s: 'class RetryPolicy:' },
+        { t: 'a', o: null, n: 3, s: '    max_retries: int = 3' },
+        { t: 'a', o: null, n: 4, s: '    max_delay: float = 10.0' },
+        { t: 'a', o: null, n: 5, s: '    jitter: float = 0.25' }
+      ]}]},
+      { path: '.github/workflows/fenno.yml', st: 'M', add: 6, del: 1, hunks: [{ hdr: '@@ -10,4 +10,5 @@', lines: [
+        { t: 'c', o: 12, n: 12, s: '    runs-on: ubuntu-latest' },
+        { t: 'a', o: null, n: 13, s: '    timeout-minutes: 10' }
+      ]}]},
+      { path: 'scripts/AI_DAILY.md', st: 'M', add: 12, del: 4, hunks: [{ hdr: '@@ -3,3 +3,5 @@', lines: [
+        { t: 'a', o: null, n: 5, s: '- 重试：默认 3 次指数退避（±25% 抖动，上限 10 秒）。' }
+      ]}]},
+      { path: 'tests/test_ai_daily.py', st: 'A', add: 96, del: 15, hunks: [{ hdr: '@@ -1,5 +1,6 @@', lines: [
+        { t: 'a', o: null, n: 5, s: '    def test_delay_capped_by_max_delay(self):' },
+        { t: 'a', o: null, n: 6, s: '        self.assertEqual(p.next_delay(4), 5.0)' }
+      ]}]},
+      { path: 'ai-daily/README.md', st: 'M', add: 8, del: 3, hunks: [{ hdr: '@@ -1,3 +1,4 @@', lines: [
+        { t: 'a', o: null, n: 2, s: '- [2026-10-18](./2026-10-18.md)' }
+      ]}]}
+    ]
+  }
+};
+
+const ALL_REPO_FILES = [
+  '.github/workflows/fenno.yml',
+  'ai-daily/2026-10-10.md',
+  'ai-daily/2026-10-11.md',
+  'ai-daily/2026-10-12.md',
+  'ai-daily/2026-10-13.md',
+  'ai-daily/2026-10-14.md',
+  'ai-daily/2026-10-15.md',
+  'ai-daily/2026-10-16.md',
+  'ai-daily/README.md',
+  'ai-daily/seen.json',
+  'scripts/AI_DAILY.md',
+  'scripts/ai_daily.py',
+  'scripts/retry_policy.py',
+  'tests/test_ai_daily.py',
+  'README.md'
+];
+
+const READONLY_FILE_SAMPLES = {
+  '.github/workflows/fenno.yml': `name: Fenno Daily AI Digest\non:\n  schedule:\n    - cron: '15 1 * * *'\n  workflow_dispatch:\njobs:\n  collect:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: python scripts/ai_daily.py`,
+  'scripts/ai_daily.py': `"""AI 日报 RSS/Atom 采集主脚本（本次 PR #19 未修改此文件，可在 Files Tab 顺手查阅被测函数签名）"""\nimport urllib.request\nimport xml.etree.ElementTree as ET\nimport time\n\ndef fetch_feed(url: str, retries: int = 3) -> bytes:\n    for attempt in range(retries):\n        try:\n            with urllib.request.urlopen(url, timeout=8) as resp:\n                return resp.read()\n        except Exception:\n            if attempt == retries - 1:\n                raise\n            time.sleep(2 ** attempt)\n\ndef parse_items(xml_bytes: bytes, limit: int = 3) -> list[dict]:\n    root = ET.fromstring(xml_bytes)\n    out = []\n    for item in root.findall('.//item'):\n        title = (item.findtext('title') or '').strip()\n        if not title:\n            continue\n        out.append({'title': title, 'link': item.findtext('link') or ''})\n        if len(out) >= limit:\n            break\n    return out`,
+  'scripts/retry_policy.py': `from dataclasses import dataclass\nimport random\n\n@dataclass(frozen=True)\nclass RetryPolicy:\n    max_retries: int = 3\n    max_delay: float = 10.0\n    jitter: float = 0.25\n\n    def next_delay(self, attempt: int) -> float:\n        base = min(self.max_delay, float(2 ** attempt))\n        return round(base * (1.0 + random.uniform(-self.jitter, self.jitter)), 2)`,
+  'ai-daily/README.md': `# AI 知识日报索引\n\n按日期归档每日抓取的公开 AI 研究与博客摘要：\n- [2026-10-16](./2026-10-16.md)\n- [2026-10-15](./2026-10-15.md)\n- [2026-10-14](./2026-10-14.md)\n- [2026-10-13](./2026-10-13.md)`,
+  'ai-daily/seen.json': `{\n  "updated_at": "2026-10-16T01:15:04Z",\n  "items": [\n    "https://arxiv.org/abs/2610.12593",\n    "https://arxiv.org/abs/2610.12596",\n    "https://arxiv.org/abs/2610.12598"\n  ]\n}`,
+  'README.md': `# yyt-05/AL · 每日 AI 知识库\n\n通过 GitHub Actions 定时抓取公开技术博客与 arXiv RSS，归档到 \`ai-daily/\` 目录。`
+};
+
+function getReadonlySample(filePath, sc) {
+  if (READONLY_FILE_SAMPLES[filePath]) return READONLY_FILE_SAMPLES[filePath];
+  const chgMatch = sc && sc.files.find(x => x.path === filePath);
+  if (chgMatch) return chgMatch.hunks.flatMap(h => h.lines.filter(l => l.t !== 'd').map(l => l.s)).join('\n');
+  const m = /^ai-daily\/(\d{4}-\d{2}-\d{2})\.md$/.exec(filePath);
+  if (m) {
+    return `# AI 知识日报 · ${m[1]}\n\n> 从公开订阅源收集近 7 天内未收录内容，每个来源最多 3 条；摘要保留原文。\n\n## arXiv cs.AI · AI 论文\n\n### Know What You Don't Know: Agentic Data Synthesis by Evolving Generation\n- 原文: <https://arxiv.org/abs/2610.12593>\n- 发布日期: ${m[1]}\n\n### SpireBench: Evaluating Long-Horizon Strategic Play of Agentic Models\n- 原文: <https://arxiv.org/abs/2610.12596>\n- 发布日期: ${m[1]}`;
+  }
+  return `# ${filePath}\n\n（只读仓库文件预览）`;
+}
+
+/* 通用层级目录树构建器（支持自动合并单层空目录，如 .github/workflows） */
+function iconFolder(open) {
+  return open
+    ? `<svg class="tree-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M1.8 4.2A1.2 1.2 0 0 1 3 3h3.2l1.3 1.5H13a1.2 1.2 0 0 1 1.2 1.2v6.6A1.2 1.2 0 0 1 13 13.5H3a1.2 1.2 0 0 1-1.2-1.2V4.2Z" fill="rgba(100,116,139,0.12)"/></svg>`
+    : `<svg class="tree-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 4.2A1.2 1.2 0 0 1 3.2 3h3.1l1.3 1.5h5.2A1.2 1.2 0 0 1 14 5.7v6.6a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 12.3V4.2Z"/></svg>`;
+}
+function iconFile(name) {
+  const color = name.endsWith('.py') ? '#2563eb' : name.endsWith('.md') ? '#64748b' : (name.endsWith('.yml') || name.endsWith('.json')) ? '#d97706' : '#64748b';
+  return `<svg class="tree-ico" style="color:${color}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35"><path d="M3.5 2.2h5.8l3.2 3.2v8.4H3.5V2.2Z"/><path d="M9.2 2.2v3.3h3.3"/></svg>`;
+}
+
+function buildCompactTree(items) {
+  // items: [{ path, meta }]
+  const root = { dirs: {}, files: [] };
+  items.forEach(it => {
+    const parts = it.path.split('/');
+    let cur = root;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const seg = parts[i];
+      if (!cur.dirs[seg]) cur.dirs[seg] = { name: seg, fullPath: parts.slice(0, i + 1).join('/'), dirs: {}, files: [] };
+      cur = cur.dirs[seg];
+    }
+    cur.files.push({ name: parts[parts.length - 1], path: it.path, meta: it.meta || null });
+  });
+  function compact(node) {
+    const dirList = Object.values(node.dirs).map(d => {
+      let cur = d;
+      let label = d.name;
+      while (Object.keys(cur.dirs).length === 1 && cur.files.length === 0) {
+        const next = Object.values(cur.dirs)[0];
+        label += '/' + next.name;
+        cur = next;
+      }
+      return {
+        name: label,
+        fullPath: cur.fullPath,
+        ...compact(cur)
+      };
+    }).sort((a, b) => a.name.localeCompare(b.name));
+    const fileList = [...node.files].sort((a, b) => a.name.localeCompare(b.name));
+    return { dirList, fileList };
+  }
+  return compact(root);
+}
+
+function toggleTreeDir(dirKey) {
+  S.closedDirs[dirKey] = !S.closedDirs[dirKey];
+  renderModels();
+}
+
+function renderHierarchyTree(items, opts) {
+  // opts: { scope, selectedPath, onSelectExpr(path), warnDot }
+  const tree = buildCompactTree(items);
+  function walk(level) {
+    const dirsHtml = level.dirList.map(d => {
+      const dKey = `${opts.scope}::${d.fullPath}`;
+      const isClosed = !!S.closedDirs[dKey];
+      const warnCls = opts.warnDot && d.name.startsWith('.fnm') ? 'sys-warn' : '';
+      return `
+        <div>
+          <div class="tree-dir ${warnCls}" title="${esc(d.fullPath)}" onclick="toggleTreeDir('${dKey}')">
+            <span class="tree-caret">${isClosed ? '▸' : '▾'}</span>
+            ${iconFolder(!isClosed)}
+            <span class="nm" style="min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(d.name)}</span>
+          </div>
+          ${isClosed ? '' : `<div class="tree-children">${walk(d)}</div>`}
+        </div>
+      `;
+    }).join('');
+
+    const filesHtml = level.fileList.map(f => {
+      const sel = opts.selectedPath === f.path ? 'sel' : '';
+      const warnCls = opts.warnDot && f.path.startsWith('.') ? 'sys-warn' : '';
+      const m = f.meta;
+      return `
+        <div class="tree-item ${sel} ${warnCls}" title="${esc(f.path)}" onclick="${opts.onSelectExpr(f.path, m)}">
+          ${m && m.st ? `<span class="st-${m.st}" style="font-family:var(--font-mono);font-size:11px">${m.st}</span>` : iconFile(f.name)}
+          <span class="nm">${esc(f.name)}</span>
+          ${m && m.numsHtml ? `<span class="nums">${m.numsHtml}</span>` : ''}
+        </div>
+      `;
+    }).join('');
+
+    return dirsHtml + filesHtml;
+  }
+  return walk(tree);
+}
+
+const ARCHS = [
+  {
+    id: 'current',
+    label: '① ❌ 现状初版（5174 套娃）',
+    cls: 'is-reject',
+    dCls: 'decision-reject',
+    sceneTitle: '🏢 为什么当时做成这样（过渡背景）',
+    scene: '本地 5174 试水初版：想在保留原有右侧全仓文件树的同时，让用户在对话流里也能直接看到 Diff 代码。',
+    verdictTitle: '🚫 为什么淘汰它？',
+    verdict: '<strong>两份 Diff 重复占位 + 职责混装</strong>：对话气泡铺一遍代码，右边又铺一遍；右侧同一个 <code>Code</code> 框把 111 个未改文件与 2 个改动文件焊在一起，两边都挤。',
+    tryTitle: '👀 在下方界面感受痛点',
+    tryHtml: '看中间气泡和右边面板同时出现了两份相同的 Diff 代码；点右栏 <code>Explorer 111</code> 与 <code>Changes 2</code> 感受来回切换的拧巴感。'
+  },
+  {
+    id: 'manus',
+    label: '② ❌ 路线 C · 火山 / Manus 式（嵌 VS Code）',
+    cls: 'is-reject',
+    dCls: 'decision-reject',
+    sceneTitle: '🏢 人家为什么这么做（IaaS 空容器场景）',
+    scene: '火山卖的是<strong>底层通用空沙箱</strong>（跑 Python 画图 / 浏览器抓取），无 Git 仓库基线算不出 PR Diff；面向造 Agent 的工程师<strong>免 SSH 进容器查环境排障</strong>，塞开源 <code>code-server</code> 零前端成本。',
+    verdictTitle: '🚫 我们 Fenno 为什么不选它？',
+    verdict: '<strong>杀鸡用牛刀 + 审改闭环断裂</strong>：Fenno 用户进来是花 15 秒审 PR 的，拉起整套 VS Code 太重；默认易露 <code>.fnm_shell</code> 系统文件，且 iframe 内无法点行号把批注塞回对话框。',
+    tryTitle: '👀 现场切换体验火山踩坑',
+    tryHtml: `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:3px">
+      <button class="btn" style="height:23px;font-size:11px;border-color:#fca5a5;color:#b91c1c" onclick="S.manusOpen=true;S.manusTab='code';S.vscMode='exp';S.selFile='.fnm_shell/include/node/v8-initialization.h';renderModels()">还原火山露 .fnm_shell 现场</button>
+      <button class="btn" style="height:23px;font-size:11px" onclick="S.manusOpen=true;S.manusTab='code';S.vscMode='scm';S.selFile=SCENARIOS[S.scenario].files[0].path;renderModels()">就算锁死 Changes 仍无批注回传</button>
+    </div>`
+  },
+  {
+    id: 'copilot',
+    label: '③ ⚖️ 路线 B · Copilot / Jules 式（备选）',
+    cls: 'is-alt',
+    dCls: 'decision-alt',
+    sceneTitle: '🏢 人家为什么这么做（纯异步 Ticket→PR）',
+    scene: 'GitHub Copilot 与 Google Jules 面向纯异步派单：用户从不关心沙箱内部环境，在网页只管审完改动点 <code>Publish / Merge</code>，改代码跳去 Codespaces。',
+    verdictTitle: '⚖️ 为什么暂作备选、不直接作为首选？',
+    verdict: '<strong>最轻最快，但砍得太光</strong>：彻底删掉了全仓 <code>Files</code> 和 <code>Shell</code>。当用户审单测 PR 想顺手核对未修改的被测函数（如 <code>scripts/ai_daily.py</code>）时无处可看，只能跳回本地 IDE。',
+    tryTitle: '👀 在下方界面验证边界',
+    tryHtml: '感受右侧 100% 宽度纯审 Diff 的清爽；再试着找一下本次未改动的被测源码 <code>scripts/ai_daily.py</code>——在此模型下网页端无法查看。'
+  },
+  {
+    id: 'devin',
+    label: '④ ✅ 路线 A · Devin / OpenHands 式（推荐胜出）',
+    cls: 'is-win',
+    dCls: 'decision-win',
+    sceneTitle: '🏢 人家为什么这么做（沙箱 + PR 双闭环）',
+    scene: 'Devin 与 OpenHands 既在云沙箱里跑真实测试/服务，最终又向 GitHub 交付 PR，因此把“审改动”和“查沙箱文件/终端”拆成平级 Tab。',
+    verdictTitle: '✅ 为什么它是 Fenno 的最佳拍板方案？',
+    verdict: '<strong>各干各的、互不污染</strong>：对话只留轻量清单去重；右侧默认落 <code>Diff</code>（只列改动文件 + 点行号批注塞回输入框），想查被测原函数点平级 <code>Files</code> 即可。',
+    tryTitle: '👀 下一步：看带标注的定稿细节',
+    tryHtml: `<div style="display:flex;align-items:center;gap:8px;margin-top:3px"><span>点右栏 <code>Diff / Files / Shell</code> 体验分家效果，或</span><button class="btn primary" style="height:23px;font-size:11px" onclick="goView('final')">进入 ④ 最终定稿 →</button></div>`
+  }
+];
+
+const S = {
+  view: 'gallery',
+  scenario: 'small',
+  arch: 'current',
+  showVerdict: true,
+  rightTab: 'diff',
+  manusOpen: true,
+  manusTab: 'code',
+  vscMode: 'exp', // exp (还原火山默认露 .fnm_shell) | scm (Changes)
+  selFile: 'scripts/AI_DAILY.md',
+  browseFile: 'scripts/ai_daily.py',
+  curTopTab: 'code',     // 现状版：overview | code
+  curSideTab: 'changes', // 现状版默认打开 Changes（与用户真实 5174 截图一致）
+  curScope: 'all',       // 现状版：all | uncommitted
+  curDiffMode: 'unified',// 现状版：unified | split | file
+  curOpenTabs: ['scripts/AI_DAILY.md'],
+  viewed: {},
+  collapsed: {},
+  closedDirs: {},
+  fileFilter: '',
+  notes: [],
+  finalShowAnno: true,
+  finalFocus: null
+};
+
+const esc = s => String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const toast = m => { const el = document.getElementById('toast'); el.textContent = m; el.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => el.classList.remove('show'), 2200); };
+
+function fillComposerWithNotes() {
+  const activeView = document.querySelector('.view.active');
+  const ta = activeView ? activeView.querySelector('.cp-textarea') : null;
+  const text = S.notes.map(n => '- ' + n).join('\n');
+  S.notes = [];
+  if (S.view === 'final') renderFinal(); else renderModels();
+  requestAnimationFrame(() => {
+    const viewNow = document.querySelector('.view.active');
+    const targetTa = (viewNow && viewNow.querySelector('.cp-textarea')) || ta;
+    if (targetTa) {
+      targetTa.value = text;
+      targetTa.focus();
+    }
+    toast('批注已塞入左下输入框，可直接发给 Fenno 继续改');
+  });
+}
+
+function toggleVerdictStrip() {
+  S.showVerdict = !S.showVerdict;
+  document.getElementById('verdict-strip').classList.toggle('collapsed', !S.showVerdict);
+  document.getElementById('toggle-verdict-btn').textContent = S.showVerdict ? '收起推导卡' : '展开推导卡';
+}
+
+function selectArch(archId) {
+  S.arch = archId;
+  S.rightTab = archId === 'copilot' ? 'files' : 'diff';
+  if (archId === 'manus') {
+    S.manusOpen = true;
+    S.manusTab = 'code';
+    S.vscMode = 'exp';
+    S.selFile = '.fnm_shell/include/node/v8-initialization.h';
+  } else {
+    S.selFile = SCENARIOS[S.scenario].files[0].path;
+  }
+  renderModels();
+}
+
+function goView(v) {
+  S.view = v;
+  document.querySelectorAll('.main-nav button').forEach(b => b.classList.toggle('active', b.dataset.v === v));
+  document.querySelectorAll('.view').forEach(el => el.classList.toggle('active', el.id === `view-${v}`));
+  if (v === 'gallery') renderGallery();
+  if (v === 'models') renderModels();
+  if (v === 'final') {
+    if (!['diff', 'files', 'shell', 'browser'].includes(S.rightTab)) S.rightTab = 'diff';
+    if (!SCENARIOS[S.scenario].files.some(f => f.path === S.selFile)) S.selFile = SCENARIOS[S.scenario].files[0].path;
+    renderFinal();
+  }
+}
+
+function openModel(archId) {
+  goView('models');
+  selectArch(archId);
+}
+
+function renderGallery() {
+  document.getElementById('shot-grid').innerHTML = SHOTS.map(s => `
+    <article class="shot-card">
+      <div class="shot-head">
+        <strong>${esc(s.title)}</strong>
+        <span class="tag ${s.badgeCls}" style="margin-left:auto">${esc(s.badge)}</span>
+      </div>
+      <div class="shot-img-wrap" onclick="openLightbox('${s.img}', '${esc(s.title)}')">
+        <img src="${s.img}" alt="${esc(s.title)}" loading="lazy" />
+        <span class="shot-zoom-tip">点击放大</span>
+      </div>
+      <div class="shot-body">
+        <div class="why-line"><span class="why-pill scene">人家什么场景</span><span>${esc(s.scene)}</span></div>
+        <div class="why-line"><span class="why-pill">所以怎么摆</span><span>${esc(s.how)}</span></div>
+        <div class="why-line"><span class="why-pill fit">对 Fenno 启示</span><span>${esc(s.take)}</span></div>
+      </div>
+      <div class="shot-foot">
+        ${s.url ? `<a href="${s.url}" target="_blank" rel="noopener noreferrer">核对公开原网页 ↗</a>` : `<span style="color:var(--ink-3)">真实实拍截图对照</span>`}
+        <button class="btn primary" onclick="openModel('${s.model}')">去 ② 试对应架构 & 看取舍 →</button>
+      </div>
+    </article>
+  `).join('');
+}
+
+function openLightbox(src, title) {
+  document.getElementById('lb-img').src = src;
+  document.getElementById('lb-text').textContent = title;
+  document.getElementById('lightbox').classList.add('open');
+}
+function closeLightbox() { document.getElementById('lightbox').classList.remove('open'); }
+window.addEventListener('keydown', e => { if (e.key === 'Escape') closeLightbox(); });
+
+/* ===================== 三、架构对比与淘汰推导渲染 ===================== */
+function renderModels() {
+  const sc = SCENARIOS[S.scenario];
+  const curArch = ARCHS.find(a => a.id === S.arch) || ARCHS[0];
+  document.getElementById('arch-tabs').innerHTML = ARCHS.map(a =>
+    `<button class="arch-tab ${a.cls} ${S.arch === a.id ? 'active' : ''}" onclick="selectArch('${a.id}')">${esc(a.label)}</button>`
+  ).join('');
+
+  const strip = document.getElementById('verdict-strip');
+  strip.classList.toggle('collapsed', !S.showVerdict);
+  strip.innerHTML = `
+    <div class="v-card">
+      <div class="v-card-title">${curArch.sceneTitle}</div>
+      <div>${curArch.scene}</div>
+    </div>
+    <div class="v-card ${curArch.dCls}">
+      <div class="v-card-title">${curArch.verdictTitle}</div>
+      <div>${curArch.verdict}</div>
+    </div>
+    <div class="v-card">
+      <div class="v-card-title">${curArch.tryTitle}</div>
+      <div>${curArch.tryHtml}</div>
+    </div>
+  `;
+
+  const ws = document.getElementById('workspace');
+  if (S.arch === 'current') ws.innerHTML = renderCurrent(sc);
+  else if (S.arch === 'devin') ws.innerHTML = renderDevin(sc, false);
+  else if (S.arch === 'copilot') ws.innerHTML = renderCopilot(sc);
+  else ws.innerHTML = renderManus(sc);
+}
+
+function chatCommon(sc, bodyExtra = '', hideTitleMeta = false) {
+  const isManusMode = S.view === 'models' && S.arch === 'manus';
+  return `
+    <div class="ws-head">
+      <strong>${esc(sc.title)}</strong>
+      ${hideTitleMeta ? '' : `<span class="meta">yyt-05/AL</span>`}
+      <div class="right">
+        ${isManusMode
+          ? `<button class="btn ${S.manusOpen ? 'active' : ''}" onclick="S.manusOpen=!S.manusOpen;renderModels()">${S.manusOpen ? '收起沙箱（看底角 Dock）' : '打开云沙箱'}</button>`
+          : `<span class="tag blue">Code <span class="stat-a">+${sc.add}</span> <span class="stat-d">-${sc.del}</span></span>`}
+      </div>
+    </div>
+    <div class="chat-scroll">
+      <div class="bubble-u">${esc(sc.prompt)}</div>
+      <div class="bubble-a">
+        <div class="agent-line"><span class="ws-logo-badge" style="width:18px;height:18px;font-size:10px">F</span>Fenno AI</div>
+        <div>已创建 PR：<span class="pr-chip">⎇ ${esc(sc.pr)}</span></div>
+        <ul style="margin:2px 0 4px;padding-left:18px;color:var(--ink-2)">${sc.summary.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+        ${bodyExtra}
+      </div>
+    </div>
+    <div class="composer-area">
+      ${S.notes.length ? `<div style="margin-bottom:6px;padding:5px 10px;border-radius:7px;background:var(--accent-soft);border:1px solid #bfdbfe;font-size:12px;color:#1e40af;display:flex;align-items:center">已收集 <strong>&nbsp;${S.notes.length}&nbsp;</strong> 条代码行批注 <button class="btn primary" style="margin-left:auto;height:22px" onclick="fillComposerWithNotes()">一键塞入输入框</button></div>` : ''}
+      <div class="composer-box">
+        <textarea class="cp-textarea" placeholder="Message the agent...（点右侧 Diff 任意行号可自动汇总批注到这里）"></textarea>
+        <div class="composer-foot"><span>Fenno · Current model</span><button class="btn primary" style="height:24px" onclick="toast('演示：修改意见已发送给 Fenno Agent')">发送 ↑</button></div>
+      </div>
+    </div>
+  `;
+}
+
+function fileListCard(sc, actionLabel, onOpen) {
+  return `
+    <div class="file-card">
+      <div class="file-card-h">
+        <strong>${sc.files.length} files changed</strong>
+        <span class="stat-a">+${sc.add}</span><span class="stat-d">-${sc.del}</span>
+        <button class="btn primary" style="margin-left:auto;height:24px" onclick="${onOpen}">${actionLabel}</button>
+      </div>
+      ${sc.files.map(f => `
+        <div class="file-row ${S.selFile === f.path ? 'sel' : ''}" onclick="S.selFile='${f.path}';${onOpen}">
+          <span class="st-${f.st}">${f.st}</span>
+          <span style="min-width:0;overflow:hidden;text-overflow:ellipsis">${esc(f.path)}</span>
+          <span style="margin-left:auto;display:flex;gap:6px"><span class="stat-a">+${f.add}</span>${f.del ? `<span class="stat-d">-${f.del}</span>` : ''}</span>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function diffStream(sc, enableNote = true) {
+  return sc.files.map(f => {
+    const k = `${S.scenario}::${f.path}`;
+    const closed = !!S.collapsed[k];
+    const v = !!S.viewed[k];
+    return `
+      <div class="diff-card">
+        <div class="diff-card-h ${closed ? 'closed' : ''}" onclick="S.collapsed['${k}']=!S.collapsed['${k}'];renderModels()">
+          <span>${closed ? '▸' : '▾'}</span>
+          <span class="st-${f.st}">${f.st}</span>
+          <span class="diff-card-path">${esc(f.path)}</span>
+          <span style="margin-left:auto;display:flex;align-items:center;gap:8px;flex-shrink:0">
+            <span class="stat-a">+${f.add}</span>${f.del ? `<span class="stat-d">-${f.del}</span>` : ''}
+            <label style="display:inline-flex;align-items:center;gap:3px;font-size:11px;color:var(--ink-2)" onclick="event.stopPropagation()">
+              <input type="checkbox" ${v ? 'checked' : ''} onchange="S.viewed['${k}']=this.checked;S.collapsed['${k}']=this.checked;renderModels()" /> Viewed
+            </label>
+          </span>
+        </div>
+        ${closed ? '' : f.hunks.map(h => `
+          <div class="hunk-bar"><span>${esc(h.hdr)}</span></div>
+          <table class="dtbl"><tbody>
+            ${h.lines.map(l => {
+              const cls = l.t === 'a' ? 'add' : l.t === 'd' ? 'del' : '';
+              const sig = l.t === 'a' ? '+' : l.t === 'd' ? '-' : '';
+              const ln = l.n ?? l.o;
+              return `<tr class="${cls}"><td class="ln" title="${enableNote ? '点行号记一条批注' : ''}" ${enableNote ? `onclick="S.notes.push('${f.path}:${ln} 需要补充说明');toast('已添加 ${f.path}:${ln} 批注');renderModels()"` : ''}>${ln ?? ''}</td><td class="sig">${sig}</td><td class="code">${esc(l.s)}</td></tr>`;
+            }).join('')}
+          </tbody></table>
+        `).join('')}
+      </div>
+    `;
+  }).join('');
+}
+
+function leftNav() {
+  return `
+    <aside class="ws-nav">
+      <div class="ws-logo"><span class="ws-logo-badge">F</span>yyt-05</div>
+      <div class="ws-item">＋ New Task</div>
+      <div class="ws-item">▤ Library</div>
+      <div class="ws-nav-label">yyt-05/AL</div>
+      <div class="ws-item active">${esc(SCENARIOS[S.scenario].title)}</div>
+    </aside>
+  `;
+}
+
+/** 现状（1:1 还原用户真实 5174 截图，全部控件可点击） */
+function renderCurrent(sc) {
+  const chg = sc.files.find(x => x.path === S.selFile);
+  const f = chg || sc.files[0];
+  const isChanges = S.curSideTab === 'changes';
+  const showFile = S.curDiffMode === 'file' || !chg;
+  if (!S.curOpenTabs.includes(S.selFile)) S.curOpenTabs.push(S.selFile);
+  const visibleChanges = S.curScope === 'uncommitted' ? [] : sc.files;
+
+  const renderCurDiff = (fileObj) => {
+    if (S.curDiffMode === 'split') {
+      return fileObj.hunks.map(h => `
+        <div class="hunk-bar"><span>${esc(h.hdr)}</span></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;font-family:var(--font-mono);font-size:11.5px;line-height:1.55">
+          ${h.lines.map(l => {
+            const left = l.t === 'a'
+              ? `<div style="background:#f8f9fb;border-right:1px solid var(--border);padding:0 8px"></div>`
+              : `<div style="background:${l.t === 'd' ? 'var(--del-bg)' : '#fff'};border-right:1px solid var(--border);padding:0 8px;white-space:pre-wrap"><span style="color:#8b95a5;margin-right:6px">${l.o ?? ''}</span>${esc(l.s)}</div>`;
+            const right = l.t === 'd'
+              ? `<div style="background:#f8f9fb;padding:0 8px"></div>`
+              : `<div style="background:${l.t === 'a' ? 'var(--add-bg)' : '#fff'};padding:0 8px;white-space:pre-wrap"><span style="color:#8b95a5;margin-right:6px">${l.n ?? ''}</span>${esc(l.s)}</div>`;
+            return left + right;
+          }).join('')}
+        </div>
+      `).join('');
+    }
+    return fileObj.hunks.map(h => `
+      <div class="hunk-bar"><span>${esc(h.hdr)}</span></div>
+      <table class="dtbl"><tbody>
+        ${h.lines.map(l => {
+          const cls = l.t === 'a' ? 'add' : l.t === 'd' ? 'del' : '';
+          const sig = l.t === 'a' ? '+' : l.t === 'd' ? '-' : '';
+          return `<tr class="${cls}"><td class="ln" style="width:32px">${l.o ?? ''}</td><td class="ln" style="width:32px">${l.n ?? ''}</td><td class="sig">${sig}</td><td class="code" style="white-space:pre;overflow:hidden">${esc(l.s)}</td></tr>`;
+        }).join('')}
+      </tbody></table>
+    `).join('');
+  };
+
+  const inlineCard = `
+    <div class="pain-banner" style="margin:0 0 4px">⚠️ <strong>淘汰痛点 ①</strong>：对话气泡里已经铺开了一整份 Diff 代码，和右边面板完全重复，多轮追问严重刷屏。</div>
+    <div class="file-card" style="border-color:#fca5a5">
+      <div class="file-card-h" style="gap:6px;flex-wrap:wrap">
+        <span>⌄ ± <strong>${sc.files.length} files changed</strong></span>
+        <span class="stat-a">+${sc.add}</span><span class="stat-d">-${sc.del}</span>
+        <span style="background:#eef1f6;border-radius:5px;padding:1px 6px;font-family:var(--font-mono);font-size:10.5px;color:var(--ink-2)">⎇ ${esc(sc.branch.slice(0, 22))}…</span>
+        <span style="font-size:11px;color:var(--ink-3)">1 commit</span>
+        <div style="margin-left:auto;display:flex;gap:4px;align-items:center">
+          <button class="btn ${S.curDiffMode !== 'split' ? 'active' : ''}" style="height:22px;padding:0 7px;font-size:11px" onclick="S.curDiffMode='unified';renderModels()">Unified</button>
+          <button class="btn ${S.curDiffMode === 'split' ? 'active' : ''}" style="height:22px;padding:0 7px;font-size:11px" onclick="S.curDiffMode='split';renderModels()">Split</button>
+          <button class="btn" style="height:22px;padding:0 7px;font-size:11px" onclick="S.curTopTab='code';renderModels()">Code ↗</button>
+        </div>
+      </div>
+      <div style="display:flex;gap:6px;padding:5px 8px;border-bottom:1px solid var(--border);background:#fcfdff;overflow-x:auto">
+        ${sc.files.map(x => `<button class="btn ${f.path === x.path ? 'active' : ''}" style="height:22px;padding:0 7px;font-family:var(--font-mono);font-size:11px" onclick="S.selFile='${x.path}';renderModels()"><span class="st-${x.st}">${x.st}</span> ${esc(x.path)} <span class="stat-a">+${x.add}</span>${x.del ? `<span class="stat-d">-${x.del}</span>` : ''}</button>`).join('')}
+      </div>
+      <div style="max-height:220px;overflow:auto">${renderCurDiff(f)}</div>
+    </div>`;
+
+  const rightMain = S.curTopTab === 'overview'
+    ? `<div style="padding:18px;flex:1"><div class="file-card" style="padding:14px"><strong>PR 概览</strong><p style="color:var(--ink-2);margin:6px 0">分支：<code>${esc(sc.branch)}</code> · 改动：${sc.files.length} 文件 <span class="stat-a">+${sc.add}</span> <span class="stat-d">-${sc.del}</span></p><p style="color:#166534;margin:0">✓ 全部测试通过</p></div></div>`
+    : `<div class="r-body">
+        <div class="r-tree" style="width:205px;flex-basis:205px">
+          <div class="r-tree-head" style="gap:4px">
+            <button class="btn ${!isChanges ? 'active' : ''}" style="height:22px;padding:0 6px;font-size:11px" onclick="S.curSideTab='explorer';renderModels()">Explorer 111</button>
+            <button class="btn ${isChanges ? 'active' : ''}" style="height:22px;padding:0 6px;font-size:11px" onclick="S.curSideTab='changes';if(!scHasFile(S.selFile))S.selFile='${sc.files[0].path}';renderModels()">Changes ${sc.files.length}</button>
+          </div>
+          ${isChanges ? `
+            <div style="display:flex;gap:3px;background:#eef1f6;border-radius:6px;padding:2px;margin:4px 4px 6px">
+              <button style="flex:1;border:none;border-radius:4px;padding:3px 4px;font-size:11px;background:${S.curScope === 'all' ? '#fff' : 'transparent'};font-weight:${S.curScope === 'all' ? '600' : '400'}" onclick="S.curScope='all';renderModels()">All changes</button>
+              <button style="flex:1;border:none;border-radius:4px;padding:3px 4px;font-size:11px;background:${S.curScope === 'uncommitted' ? '#fff' : 'transparent'};font-weight:${S.curScope === 'uncommitted' ? '600' : '400'}" onclick="S.curScope='uncommitted';renderModels()">Uncommitted</button>
+            </div>
+            <div style="font-size:11px;color:var(--ink-3);background:#f1f4f9;border-radius:5px;padding:4px 7px;margin:0 4px 6px">◦ 1 commit since session start</div>
+            ${visibleChanges.length === 0
+              ? `<div style="padding:10px 8px;font-size:11.5px;color:var(--ink-3)">暂无未提交改动</div>`
+              : renderHierarchyTree(
+                  visibleChanges.map(x => ({ path: x.path, meta: { st: x.st, numsHtml: `<span class="stat-a">+${x.add}</span>${x.del ? ` <span class="stat-d">-${x.del}</span>` : ''}` } })),
+                  { scope: 'cur-chg', selectedPath: S.selFile, onSelectExpr: (p) => `S.selFile='${p}';S.curDiffMode=S.curDiffMode==='file'?'unified':S.curDiffMode;renderModels()` }
+                )}
+          ` : `
+            <div style="font-size:10.5px;font-weight:700;color:var(--ink-3);padding:4px 6px 3px">YYT-05/AL (${esc(sc.branch.slice(0, 18))}…)</div>
+            ${renderHierarchyTree(
+              ALL_REPO_FILES.map(p => {
+                const mc = sc.files.find(x => x.path === p);
+                return { path: p, meta: mc ? { st: mc.st } : null };
+              }),
+              { scope: 'cur-exp', selectedPath: S.selFile, onSelectExpr: (p, m) => `S.selFile='${p}';S.curDiffMode='${m && m.st ? 'unified' : 'file'}';renderModels()` }
+            )}
+          `}
+        </div>
+        <div style="flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden">
+          <div style="height:32px;background:#f3f5f9;border-bottom:1px solid var(--border);display:flex;align-items:stretch;overflow-x:auto;flex-shrink:0">
+            ${S.curOpenTabs.map(p => {
+              const mc = sc.files.find(x => x.path === p);
+              return `<div style="display:inline-flex;align-items:center;gap:5px;padding:0 9px;border-right:1px solid var(--border);font-size:11.5px;cursor:pointer;white-space:nowrap;background:${S.selFile === p ? '#fff' : 'transparent'};font-weight:${S.selFile === p ? '600' : '400'}" onclick="S.selFile='${p}';renderModels()"><span>${esc(p.split('/').pop())}</span>${mc ? `<span class="st-${mc.st}" style="font-size:10px">${mc.st}</span>` : ''}<span style="color:var(--ink-3);margin-left:2px" onclick="event.stopPropagation();S.curOpenTabs=S.curOpenTabs.filter(t=>t!=='${p}');if(S.selFile==='${p}')S.selFile=S.curOpenTabs[0]||'${sc.files[0].path}';renderModels()">×</span></div>`;
+            }).join('')}
+          </div>
+          <div style="padding:5px 10px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:6px;font-size:11.5px;flex-shrink:0;background:#fff">
+            <span style="font-family:var(--font-mono);color:var(--ink-2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">AL › ${esc(S.selFile.split('/').join(' › '))}</span>
+            <span style="margin-left:auto;display:flex;align-items:center;gap:6px;flex-shrink:0">
+              ${chg ? `<span class="stat-a">+${chg.add}</span>${chg.del ? `<span class="stat-d">-${chg.del}</span>` : ''}` : ''}
+              <button class="btn ${S.curDiffMode === 'unified' && !showFile ? 'active' : ''}" style="height:22px;padding:0 6px;font-size:11px" onclick="S.curDiffMode='unified';renderModels()">Unified</button>
+              <button class="btn ${S.curDiffMode === 'split' && !showFile ? 'active' : ''}" style="height:22px;padding:0 6px;font-size:11px" onclick="S.curDiffMode='split';renderModels()">Split</button>
+              <button class="btn ${showFile ? 'active' : ''}" style="height:22px;padding:0 6px;font-size:11px" onclick="S.curDiffMode='file';renderModels()">File</button>
+            </span>
+          </div>
+          <div class="r-main">${showFile
+            ? `<div style="padding:12px 14px"><pre style="margin:0;padding:12px;background:#f8fafc;border:1px solid var(--border);border-radius:8px;font-family:var(--font-mono);font-size:11.5px;white-space:pre-wrap">${esc(getReadonlySample(S.selFile, sc))}</pre></div>`
+            : renderCurDiff(f)}</div>
+          <div style="height:22px;flex:0 0 22px;border-top:1px solid var(--border);background:#f8fafc;padding:0 10px;display:flex;justify-content:space-between;align-items:center;font-family:var(--font-mono);font-size:10.5px;color:var(--ink-3);white-space:nowrap">
+            <span>⎇ ${esc(sc.branch)} · Cached turn snapshot</span>
+            <span>${S.selFile.endsWith('.py') ? 'python' : 'markdown'} UTF-8</span>
+          </div>
+        </div>
+      </div>`;
+  return `
+    ${leftNav()}
+    <section class="ws-chat">${chatCommon(sc, inlineCard)}</section>
+    <aside class="ws-right">
+      <div class="r-tabs">
+        <button class="r-tab ${S.curTopTab === 'overview' ? 'active' : ''}" onclick="S.curTopTab='overview';renderModels()">Overview</button>
+        <button class="r-tab ${S.curTopTab === 'code' ? 'active' : ''}" onclick="S.curTopTab='code';renderModels()">Code <span class="r-cnt">${sc.files.length}</span></button>
+      </div>
+      <div class="pain-banner" style="margin:6px 10px">⚠️ <strong>淘汰痛点 ②</strong>：同一个 <code>Code</code> 框里混装 <code>Explorer 111</code> 与 <code>Changes ${sc.files.length}</code>，既要逛全仓又要审 PR，两边互相挤压。</div>
+      ${rightMain}
+    </aside>
+  `;
+}
+function scHasFile(p) { return SCENARIOS[S.scenario].files.some(x => x.path === p); }
+
+/** 路线 A · Devin / OpenHands 式（右侧平级 Tab 分离） */
+function jumpToDiffFile(filePath) {
+  S.rightTab = 'diff';
+  S.selFile = filePath;
+  S.collapsed[`${S.scenario}::${filePath}`] = false;
+  renderModels();
+}
+
+function updateFileFilter(inputEl) {
+  S.fileFilter = inputEl.value;
+  const q = S.fileFilter.trim().toLowerCase();
+  const filtered = q ? ALL_REPO_FILES.filter(p => p.toLowerCase().includes(q)) : ALL_REPO_FILES;
+  const box = inputEl.parentElement.querySelector('.files-tree-box');
+  if (box) {
+    box.innerHTML = filtered.length
+      ? renderHierarchyTree(filtered.map(p => ({ path: p })), {
+          scope: 'devin-files',
+          selectedPath: S.browseFile || 'scripts/ai_daily.py',
+          onSelectExpr: (p) => `S.browseFile='${p}';renderModels()`
+        })
+      : `<div style="padding:8px 6px;font-size:11.5px;color:var(--ink-3)">无匹配文件</div>`;
+  }
+}
+
+function renderDevin(sc, isFinalView = false) {
+  const tab = S.rightTab;
+  const viewedCnt = sc.files.filter(f => S.viewed[`${S.scenario}::${f.path}`]).length;
+  let rightBody = '';
+  if (tab === 'diff') {
+    rightBody = `
+      <div class="r-body">
+        <div class="r-tree">
+          <div class="r-tree-head"><span>仅本次改动</span><span>${viewedCnt}/${sc.files.length} 已审</span></div>
+          ${renderHierarchyTree(
+            sc.files.map(f => ({
+              path: f.path,
+              meta: { st: f.st, numsHtml: `<span class="stat-a">+${f.add}</span>${f.del ? ` <span class="stat-d">-${f.del}</span>` : ''}` }
+            })),
+            { scope: 'devin-diff', selectedPath: S.selFile, onSelectExpr: (p) => `jumpToDiffFile('${p}')` }
+          )}
+        </div>
+        <div class="r-main">
+          ${!isFinalView ? `<div class="pain-banner good">✅ <strong>胜出原因</strong>：<code>Diff</code> 里只有本次改过的 ${sc.files.length} 个文件（零无关文件干扰），点任意行号可把修改意见一键塞回左下输入框。</div>` : ''}
+          ${diffStream(sc, true)}
+        </div>
+      </div>`;
+  } else if (tab === 'files') {
+    const bf = S.browseFile || 'scripts/ai_daily.py';
+    const q = S.fileFilter.trim().toLowerCase();
+    const filtered = q ? ALL_REPO_FILES.filter(p => p.toLowerCase().includes(q)) : ALL_REPO_FILES;
+    const sampleCode = getReadonlySample(bf, sc);
+    rightBody = `
+      <div class="r-body">
+        <div class="r-tree">
+          <div class="r-tree-head"><span>yyt-05/AL 仓库树</span><span>111</span></div>
+          <input class="tree-filter" type="text" placeholder="Filter files..." value="${esc(S.fileFilter)}" oninput="updateFileFilter(this)" />
+          <div class="files-tree-box">
+            ${filtered.length
+              ? renderHierarchyTree(filtered.map(p => ({ path: p })), {
+                  scope: 'devin-files',
+                  selectedPath: bf,
+                  onSelectExpr: (p) => `S.browseFile='${p}';renderModels()`
+                })
+              : `<div style="padding:8px 6px;font-size:11.5px;color:var(--ink-3)">无匹配文件</div>`}
+          </div>
+        </div>
+        <div class="r-main" style="padding:12px 14px">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;font-size:12px;color:var(--ink-2);gap:8px;flex-wrap:wrap">
+            <span style="font-family:var(--font-mono);color:var(--ink-2)">AL › <strong style="color:var(--ink)">${esc(bf.split('/').join(' › '))}</strong></span>
+            <span class="tag ok">只读文件树 · 与 Diff Tab 彻底隔离</span>
+          </div>
+          <pre style="margin:0;padding:12px;background:#f8fafc;border:1px solid var(--border);border-radius:8px;font-family:var(--font-mono);font-size:11.5px;line-height:1.6;white-space:pre-wrap">${esc(sampleCode)}</pre>
+        </div>
+      </div>`;
+  } else if (tab === 'shell') {
+    rightBody = `<div class="term-view">$ python -m unittest discover -s tests -v<br><span style="color:#4ade80">test_parse_skips_missing_title ... ok<br>test_fetch_feed_retries_on_timeout ... ok<br>----------------------------------------------------------------------<br>Ran 8 tests in 0.14s · OK</span><br><br>$ git status --short<br> M scripts/AI_DAILY.md<br>?? tests/test_ai_daily.py</div>`;
+  } else {
+    rightBody = `<div class="browser-view"><div class="br-url">https://github.com/yyt-05/AL/pull/19 · 运行与产物预览</div><div class="br-body"><div class="file-card" style="padding:16px"><strong>网页与产物预览（独立 Tab）</strong><p style="color:var(--ink-2);margin:6px 0 0">参考 Devin / OpenHands：需要看前端预览端口、测试报告或 PR 状态时切到这里，平时完全不抢 <code>Diff</code> 的面积。</p></div></div></div>`;
+  }
+  return `
+    ${leftNav()}
+    <section class="ws-chat">${chatCommon(sc, fileListCard(sc, '在右侧 Diff 查看 →', "S.rightTab='diff';renderModels()"))}</section>
+    <aside class="ws-right">
+      <div class="r-tabs">
+        <button class="r-tab ${tab === 'diff' ? 'active' : ''}" onclick="S.rightTab='diff';renderModels()">Diff <span class="r-cnt">${sc.files.length}</span></button>
+        <button class="r-tab ${tab === 'files' ? 'active' : ''}" onclick="S.rightTab='files';renderModels()">Files <span style="font-size:10.5px;color:var(--ink-3)">111</span></button>
+        <button class="r-tab ${tab === 'shell' ? 'active' : ''}" onclick="S.rightTab='shell';renderModels()">Shell</button>
+        <button class="r-tab ${tab === 'browser' ? 'active' : ''}" onclick="S.rightTab='browser';renderModels()">Browser</button>
+      </div>
+      ${rightBody}
+    </aside>
+  `;
+}
+
+/** 路线 B · Copilot Mission Control / Jules 式（无 Explorer，纯粹审改动） */
+function renderCopilot(sc) {
+  const viewedCnt = sc.files.filter(f => S.viewed[`${S.scenario}::${f.path}`]).length;
+  const tab = S.rightTab;
+  let body = '';
+  if (tab === 'overview') {
+    body = `<div style="padding:18px"><div class="file-card" style="padding:14px"><strong>PR 概览</strong><p style="color:var(--ink-2);margin:6px 0">分支：<code>${esc(sc.branch)}</code> · 改动：${sc.files.length} 文件 <span class="stat-a">+${sc.add}</span> <span class="stat-d">-${sc.del}</span></p><p style="color:#166534;margin:0">✓ 全部测试通过 · 等待人工 Review</p></div></div>`;
+  } else if (tab === 'logs') {
+    body = `<div class="term-view">[09:14:02] Reading repository yyt-05/AL<br>[09:14:15] Editing scripts/AI_DAILY.md (+12 -1)<br>[09:14:39] Creating tests/test_ai_daily.py (+96)<br><span style="color:#4ade80">[09:15:01] Running unittest ... 8 passed</span><br>[09:15:04] PR created.</div>`;
+  } else {
+    body = `<div class="r-main" style="padding-bottom:12px">
+      <div class="pain-banner warn">⚖️ <strong>为什么暂作备选</strong>：审 Diff 极清爽，但<strong>砍掉了全仓 Files 树</strong>——你想核对本次单测所调用的原函数 <code>scripts/ai_daily.py</code> 时网页里无处可看，只能跳去本地 IDE。</div>
+      ${diffStream(sc, true)}
+    </div>`;
+  }
+  return `
+    <section class="ws-chat">${chatCommon(sc, fileListCard(sc, '审阅 Files changed →', "S.rightTab='files';renderModels()"), true)}</section>
+    <aside class="ws-right wide">
+      <div class="r-tabs">
+        <button class="r-tab ${tab === 'overview' ? 'active' : ''}" onclick="S.rightTab='overview';renderModels()">Overview</button>
+        <button class="r-tab ${tab === 'logs' ? 'active' : ''}" onclick="S.rightTab='logs';renderModels()">Session Logs</button>
+        <button class="r-tab ${tab === 'files' ? 'active' : ''}" onclick="S.rightTab='files';renderModels()">Files changed <span class="r-cnt">${sc.files.length}</span></button>
+        <span style="margin-left:auto;font-size:11.5px;color:var(--ink-3);white-space:nowrap;flex-shrink:0">已审 ${viewedCnt}/${sc.files.length}</span>
+        <button class="btn primary" style="height:26px" onclick="toast('演示：跳转到 GitHub PR')">Open PR ↗</button>
+      </div>
+      ${body}
+    </aside>
+  `;
+}
+
+/** 路线 C · 火山云沙箱 / Manus 式（嵌完整 code-server VS Code） */
+const VOLC_V8_HEADER = [
+  '// Copyright 2021 the V8 project authors. All rights reserved.',
+  '// [火山云沙箱实拍还原] 容器默认打开宿主机目录 /home/gem，直接露出了 Node/V8 系统底层头文件：',
+  '#ifndef INCLUDE_V8_INITIALIZATION_H_',
+  '#define INCLUDE_V8_INITIALIZATION_H_',
+  '#include <stddef.h>',
+  '#include <stdint.h>',
+  '#include "v8-callbacks.h"  // NOLINT(build/include_directory)',
+  '#include "v8-internal.h"   // NOLINT(build/include_directory)',
+  '#include "v8-isolate.h"    // NOLINT(build/include_directory)',
+  'namespace v8 {',
+  'class PageAllocator;',
+  'class Platform;',
+  '}  // namespace v8'
+];
+
+function renderManus(sc) {
+  const dock = S.manusOpen ? '' : `
+    <div class="manus-dock" onclick="S.manusOpen=true;renderModels()">
+      <div class="manus-thumb"><span class="g"></span><span class="r"></span><span class="g"></span></div>
+      <div style="min-width:0;flex:1">
+        <div style="font-size:12px;font-weight:600">云沙箱 · 运行完成</div>
+        <div style="font-size:11px;color:#94a3b8">${sc.files.length} files changed · 点开查看</div>
+      </div>
+    </div>
+  `;
+  const isSysHeader = S.vscMode === 'exp' && String(S.selFile).startsWith('.fnm');
+  const vscFiles = S.vscMode === 'scm'
+    ? sc.files.map(f => f.path)
+    : ['.fnm_shell/include/node/v8-initialization.h', '.fnm_shell/include/node/v8-isolate.h', '.bashrc', ...ALL_REPO_FILES];
+
+  const drawer = !S.manusOpen ? '' : `
+    <aside class="ws-right">
+      <div class="r-tabs">
+        <button class="r-tab ${S.manusTab === 'browser' ? 'active' : ''}" onclick="S.manusTab='browser';renderModels()">Browser</button>
+        <button class="r-tab ${S.manusTab === 'code' ? 'active' : ''}" onclick="S.manusTab='code';renderModels()">Code (嵌入式 VS Code)</button>
+        <button class="btn" style="margin-left:auto;height:24px" onclick="S.manusOpen=false;renderModels()">收起成底角 Dock</button>
+      </div>
+      <div class="pain-banner" style="margin:6px 10px">
+        ❌ <strong>为什么火山这么做而我们不选</strong>：火山卖无 Git 基线的空容器，给工程师免 SSH 排障；Fenno 只审 ${sc.files.length} 个 PR 文件却加载整套 VS Code 太重，易露系统文件，且<strong>无法点行号把批注塞回左侧对话框</strong>。
+      </div>
+      ${S.manusTab === 'browser'
+        ? `<div class="browser-view"><div class="br-url">http://localhost:3000 · 沙箱内置浏览器 (VNC/CDP)</div><div class="br-body"><div class="file-card" style="padding:16px"><strong>容器内置远程浏览器</strong><p style="color:var(--ink-2);margin:6px 0 0">火山 AIO Sandbox 把浏览器和 code-server 装在同一个容器里解决跨沙箱传文件问题。</p></div></div></div>`
+        : `<div class="vscode-shell" style="margin-top:6px">
+            <div class="vsc-act">
+              <span class="${S.vscMode === 'exp' ? 'on' : ''}" title="Explorer（火山默认打开这里，露出系统隐藏目录）" onclick="S.vscMode='exp';S.selFile='.fnm_shell/include/node/v8-initialization.h';renderModels()">📁</span>
+              <span class="${S.vscMode === 'scm' ? 'on' : ''}" title="Source Control（就算切到这里，iframe 也无法与 Fenno 对话框联动批注）" onclick="S.vscMode='scm';S.selFile=SCENARIOS[S.scenario].files[0].path;renderModels()">⎇</span>
+            </div>
+            <div class="vsc-side">
+              <div style="font-size:10.5px;color:${S.vscMode === 'exp' ? '#fca5a5' : '#9ca3af'};margin-bottom:6px;padding:0 4px;font-weight:600">${S.vscMode === 'exp' ? 'EXPLORER: /home/gem（露系统目录）' : 'SOURCE CONTROL: CHANGES'}</div>
+              ${renderHierarchyTree(
+                S.vscMode === 'scm'
+                  ? sc.files.map(f => ({ path: f.path, meta: { st: f.st } }))
+                  : vscFiles.map(p => ({ path: p })),
+                { scope: `vsc-${S.vscMode}`, selectedPath: S.selFile, warnDot: S.vscMode === 'exp', onSelectExpr: (p) => `S.selFile='${p}';renderModels()` }
+              )}
+            </div>
+            <div class="vsc-code">
+              ${isSysHeader
+                ? VOLC_V8_HEADER.map((line, idx) => `<div style="color:${idx < 2 ? '#fbbf24' : '#9cdcfe'}"><span style="color:#6b7280;margin-right:10px">${idx + 1}</span>${esc(line)}</div>`).join('')
+                : `<div style="color:#fbbf24;margin-bottom:8px">// 就算手动切到 Git Changes，这里也是隔离的 iframe，点行号没法把批注塞回左边的 Fenno 对话框</div>` +
+                  (sc.files.find(x => x.path === S.selFile) || sc.files[0]).hunks[0].lines.map(l => `<div style="background:${l.t === 'a' ? 'rgba(34,197,94,0.16)' : l.t === 'd' ? 'rgba(239,68,68,0.16)' : 'transparent'};padding:0 6px">${l.t === 'a' ? '+' : l.t === 'd' ? '-' : ' '} ${esc(l.s)}</div>`).join('')}
+            </div>
+          </div>`}
+    </aside>
+  `;
+  return `
+    <section class="ws-chat ${S.manusOpen ? '' : 'wide-manus'}">
+      ${chatCommon(sc, `<div class="file-card" style="padding:9px 12px;display:flex;align-items:center;gap:8px"><strong>容器内运行完成</strong><span class="stat-a">+${sc.add}</span><span class="stat-d">-${sc.del}</span><button class="btn primary" style="margin-left:auto" onclick="S.manusOpen=true;S.manusTab='code';renderModels()">打开嵌入式 VS Code</button></div>`)}
+      ${dock}
+    </section>
+    ${drawer}
+  `;
+}
+
+document.querySelectorAll('.main-nav button').forEach(b => b.addEventListener('click', () => goView(b.dataset.v)));
+document.getElementById('scenario-sel').addEventListener('change', e => {
+  S.scenario = e.target.value;
+  S.selFile = (S.view === 'models' && S.arch === 'manus' && S.vscMode === 'exp')
+    ? '.fnm_shell/include/node/v8-initialization.h'
+    : SCENARIOS[S.scenario].files[0].path;
+  if (S.view === 'models') renderModels();
+  if (S.view === 'final') renderFinal();
+});
+
+/* ===================== 四、唯一最终决策定稿 + Before→After 动态竖线箭头标注 ===================== */
+const FINAL_PLAN = {
+  left: [
+    {
+      id: 'f-chat-card',
+      idx: 1,
+      title: '砍掉对话重复代码，只留清单',
+      desc: 'Before：气泡里铺满几百行 Diff；After：只留轻量文件卡，点任意文件名右侧直跳对应 Diff。',
+      target: '.final-frame .file-card'
+    },
+    {
+      id: 'f-composer',
+      idx: 2,
+      title: '行批注一键塞回输入框（闭环）',
+      desc: '在右侧点行号记的修改意见自动汇总到此处，一键塞入发给 Fenno 继续改（嵌 iframe 版 VS Code 做不到）。',
+      target: '.final-frame .composer-box'
+    }
+  ],
+  right: [
+    {
+      id: 'f-tabs',
+      idx: 3,
+      title: 'Diff 与 111 个文件彻底分家',
+      desc: 'Before：Explorer 111 与 Changes 混装；After：拆成 Diff | Files | Shell | Browser 四个平级 Tab，互不污染。',
+      target: '.final-frame .r-tabs'
+    },
+    {
+      id: 'f-head',
+      idx: 4,
+      title: '默认只列改动 + Viewed 自动折',
+      desc: '对齐 GitHub PR 习惯：打开直接审本次改过的 2 个文件，审完勾选 Viewed 即自动折叠收起。',
+      target: '.final-frame .diff-card-h',
+      needDiffTab: true
+    },
+    {
+      id: 'f-diff',
+      idx: 5,
+      title: '自动折行 + 点行号即记批注',
+      desc: '长行完整折行不裁字；直接点击左侧任意代码行号即可添加行级批注（现在就可以点行号试一下）。',
+      target: '.final-frame .diff-card',
+      needDiffTab: true
+    }
+  ]
+};
+
+function toggleFinalAnno() {
+  S.finalShowAnno = !S.finalShowAnno;
+  const btn = document.getElementById('final-anno-btn');
+  btn.textContent = S.finalShowAnno ? '隐藏标注线' : '显示标注线';
+  btn.classList.toggle('active', S.finalShowAnno);
+  document.getElementById('final-canvas').classList.toggle('no-anno', !S.finalShowAnno);
+  if (S.finalShowAnno) requestAnimationFrame(drawFinalArrows);
+}
+
+function setFinalFocus(id, targetSel, needDiffTab) {
+  if (needDiffTab && S.rightTab !== 'diff') {
+    S.rightTab = 'diff';
+    renderFinal();
+  }
+  S.finalFocus = S.finalFocus === id ? null : id;
+  document.querySelectorAll('.anno-note').forEach(n => n.classList.toggle('active', n.dataset.id === S.finalFocus));
+  document.querySelectorAll('.final-frame .target-pulse').forEach(el => el.classList.remove('target-pulse'));
+  if (S.finalFocus && targetSel) {
+    const tgt = document.querySelector(targetSel);
+    if (tgt) {
+      tgt.classList.add('target-pulse');
+      tgt.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }
+  requestAnimationFrame(drawFinalArrows);
+}
+
+function renderFinal() {
+  const sc = SCENARIOS[S.scenario];
+  const frame = document.getElementById('final-frame');
+  frame.innerHTML = renderDevin(sc, true);
+
+  const noteHtml = (n) => `<div class="anno-note ${S.finalFocus === n.id ? 'active' : ''}" data-id="${n.id}" onclick="setFinalFocus('${n.id}','${n.target}',${!!n.needDiffTab})"><strong><span class="anno-idx">${n.idx}</span>${esc(n.title)}</strong><span>${esc(n.desc)}</span></div>`;
+  document.getElementById('anno-left').innerHTML = FINAL_PLAN.left.map(noteHtml).join('');
+  document.getElementById('anno-right').innerHTML = FINAL_PLAN.right.map(noteHtml).join('');
+
+  frame.onclick = () => setTimeout(() => { if (S.view === 'final') drawFinalArrows(); }, 40);
+  requestAnimationFrame(drawFinalArrows);
+}
+
+/** 拦截：如果在 ④ 最终决策定稿 视图中交互触发了 renderModels，原地刷新唯一定稿画面并重画箭头 */
+const _origRenderModels = renderModels;
+renderModels = function () {
+  if (S.view === 'final') {
+    const sc = SCENARIOS[S.scenario];
+    const frame = document.getElementById('final-frame');
+    frame.innerHTML = renderDevin(sc, true);
+    requestAnimationFrame(drawFinalArrows);
+    return;
+  }
+  _origRenderModels();
+};
+
+/** 用 SVG 画清晰的竖线 + 折线 + 箭头，精准连结理由卡片与真实 UI 区块 */
+function drawFinalArrows() {
+  const canvas = document.getElementById('final-canvas');
+  const svg = document.getElementById('final-svg');
+  if (!canvas || !svg || !S.finalShowAnno || S.view !== 'final') return;
+  const cRect = canvas.getBoundingClientRect();
+  if (cRect.width < 800) { svg.innerHTML = ''; return; }
+
+  const defs = `<defs>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb" />
+    </marker>
+    <marker id="arr-hi" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8" />
+    </marker>
+  </defs>`;
+
+  const paths = [];
+  const connect = (list, side) => {
+    list.forEach((n, idx) => {
+      const noteEl = document.querySelector(`.anno-note[data-id="${n.id}"]`);
+      const tgtEl = document.querySelector(n.target);
+      if (!noteEl || !tgtEl) return;
+      const nr = noteEl.getBoundingClientRect();
+      const tr = tgtEl.getBoundingClientRect();
+      if (tr.width === 0 || tr.height === 0) return;
+
+      const x1 = (side === 'left' ? nr.right : nr.left) - cRect.left;
+      const y1 = nr.top + nr.height / 2 - cRect.top;
+      const x2 = (side === 'left' ? tr.left : tr.right) - cRect.left;
+      const y2 = Math.max(cRect.top + 22, Math.min(cRect.bottom - 22, tr.top + Math.min(tr.height * 0.45, 38))) - cRect.top;
+
+      const midX = side === 'left'
+        ? x1 + 10 + (idx % 2) * 8
+        : x1 - 10 - (idx % 2) * 8;
+
+      const hi = S.finalFocus === n.id;
+      const stroke = hi ? '#1d4ed8' : '#2563eb';
+      const sw = hi ? '2.4' : '1.5';
+      const op = S.finalFocus && !hi ? '0.32' : '0.88';
+      const marker = hi ? 'url(#arr-hi)' : 'url(#arr-blue)';
+      const d = `M ${x1} ${y1} L ${midX} ${y1} L ${midX} ${y2} L ${x2} ${y2}`;
+      paths.push(`<circle cx="${x1}" cy="${y1}" r="3" fill="${stroke}" opacity="${op}" />`);
+      paths.push(`<path d="${d}" fill="none" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round" opacity="${op}" marker-end="${marker}" />`);
+    });
+  };
+  connect(FINAL_PLAN.left, 'left');
+  connect(FINAL_PLAN.right, 'right');
+
+  svg.setAttribute('viewBox', `0 0 ${cRect.width} ${cRect.height}`);
+  svg.innerHTML = defs + paths.join('');
+}
+
+window.addEventListener('resize', () => {
+  if (S.view === 'final') requestAnimationFrame(drawFinalArrows);
+});
+
+renderGallery();
+</script>
+</body>
+</html>
